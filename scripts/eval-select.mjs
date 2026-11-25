@@ -29,6 +29,7 @@ if (argValue('--files') !== undefined) {
   const list = argValue('--files');
   if (list === '') fail('eval-select: --files needs a value');
   files = list.split(',').filter(Boolean);
+  if (files.length === 0) fail('eval-select: --files needs at least one path');
 } else if (argValue('--base') !== undefined) {
   const ref = argValue('--base');
   if (!/^[A-Za-z0-9][A-Za-z0-9._\/@^~-]*$/.test(ref)) fail(`eval-select: invalid --base ref ${JSON.stringify(ref)}`);
