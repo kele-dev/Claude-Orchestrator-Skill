@@ -6,7 +6,7 @@ import { pathToFileURL } from 'url';
 import { spawnSync } from 'child_process';
 
 export async function run(ctx) {
-const { root, err, exists, readText, runHook, rmQuiet } = ctx;
+const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
 
 // 8b. Script smoke tests: digest.mjs and long-session.mjs
 {
@@ -571,7 +571,11 @@ const { root, err, exists, readText, runHook, rmQuiet } = ctx;
     const r = sel(['--files', f]);
     if (r.status !== 0 || JSON.stringify(lines(r)) !== JSON.stringify(want)) err('scripts/eval-select.mjs', `smoke "select ${f}": expected [${want.join(', ')}] with exit 0, got exit ${r.status} [${lines(r).join(', ')}]`);
   }
-  for (const [f, n] of [['hooks/guard-edit.mjs', 12], ['skills/init/SKILL.md', 12], ['agents/haiku-coder.md', 9], ['evals/touches.json', 12], ['scripts/eval-compare.mjs', 12], ['.github/workflows/eval.yml', 12], ['scripts/plan-dag.mjs', 12], ['scripts/digest.mjs', 12], ['scripts/transcript.mjs', 12]]) {
+  // All case directories under evals/ (eval-select treats each as a case), and the subset whose touches prefixes cover agents/haiku-coder.md
+  const evalCaseCount = listDirs('evals').filter((d) => d !== 'results').length;
+  const evalTouches = JSON.parse(fs.readFileSync(path.join(root, 'evals', 'touches.json'), 'utf8'));
+  const evalAgentCount = Object.keys(evalTouches).filter((c) => (evalTouches[c] ?? []).some((p) => 'agents/haiku-coder.md'.startsWith(p))).length;
+  for (const [f, n] of [['hooks/guard-edit.mjs', evalCaseCount], ['skills/init/SKILL.md', evalCaseCount], ['agents/haiku-coder.md', evalAgentCount], ['evals/touches.json', evalCaseCount], ['scripts/eval-compare.mjs', evalCaseCount], ['.github/workflows/eval.yml', evalCaseCount], ['scripts/plan-dag.mjs', evalCaseCount], ['scripts/digest.mjs', evalCaseCount], ['scripts/transcript.mjs', evalCaseCount]]) {
     const r = sel(['--files', f]);
     if (r.status !== 0 || lines(r).length !== n) err('scripts/eval-select.mjs', `smoke "select ${f}": expected ${n} cases with exit 0, got exit ${r.status} and ${lines(r).length} cases`);
   }
