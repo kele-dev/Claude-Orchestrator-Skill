@@ -588,7 +588,7 @@ const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
   const emptyFiles = sel(['--files', '', '--plan']);
   if (emptyFiles.status !== 2 || lines(emptyFiles).includes('skip=true')) err('scripts/eval-select.mjs', `smoke "plan --files empty": expected exit 2 and no skip=true, got exit ${emptyFiles.status}`);
   const commaOnly = sel(['--files', ',']);
-  if (commaOnly.status === 0 || lines(commaOnly).includes('skip=true')) err('scripts/eval-select.mjs', `smoke "files comma-only": expected non-zero exit and no skip=true, got exit ${commaOnly.status}`);
+  if (commaOnly.status !== 2 || lines(commaOnly).includes('skip=true')) err('scripts/eval-select.mjs', `smoke "files comma-only": expected exit 2 and no skip=true, got exit ${commaOnly.status}`);
   const allCases = Object.keys(JSON.parse(fs.readFileSync(path.join(root, 'evals', 'touches.json'), 'utf8'))).sort().join(',');
   for (const [f, want] of [
     ['README.md', ['selected=', 'case=*', 'skip=true', 'partial=false']],
