@@ -20,6 +20,8 @@ function fail(msg, code = 2) {
   process.exit(code);
 }
 
+const codeOf = (e) => (e?.code ? ` (${e.code})` : '');
+
 const args = process.argv.slice(2);
 let file = null, out = null;
 for (let i = 0; i < args.length; i++) {
@@ -38,7 +40,7 @@ if (file === null) fail(USAGE);
 
 const abs = path.resolve(file);
 let lines;
-try { lines = readTranscript(abs); } catch { fail(`cannot read transcript: ${file}`); }
+try { lines = readTranscript(abs); } catch (e) { fail(`cannot read transcript: ${file}${codeOf(e)}`); }
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const traceId = sha(abs).slice(0, 32);
@@ -66,7 +68,9 @@ for (const u of usageById.values()) {
 }
 
 const stamps = list.map((o) => toNs(o.timestamp)).filter((t) => t !== null);
-const fileNs = BigInt(Math.round(statSync(abs).mtimeMs)) * 1000000n;
+let mtimeMs;
+try { mtimeMs = statSync(abs).mtimeMs; } catch (e) { fail(`cannot stat transcript: ${file}${codeOf(e)}`); }
+const fileNs = BigInt(Math.round(mtimeMs)) * 1000000n;
 const rootStart = stamps.length ? stamps[0] : fileNs;
 const rootEnd = stamps.length ? stamps[stamps.length - 1] : fileNs;
 
@@ -110,6 +114,7 @@ const spans = [{
 calls.forEach(({ block, start }, k) => {
   const result = results.get(block.id);
   const end = result?.end ?? null;
+  const endNs = end ?? (rootEnd > start ? rootEnd : start);
   const isAgent = block.name === 'Agent' || block.name === 'Task';
   const sub = typeof block.input?.subagent_type === 'string' && block.input.subagent_type ? block.input.subagent_type : 'agent';
   const attributes = isAgent
@@ -123,7 +128,7 @@ calls.forEach(({ block, start }, k) => {
     name: isAgent ? `invoke_agent ${sub}` : `execute_tool ${block.name ?? 'unknown'}`,
     kind: 1,
     startTimeUnixNano: String(start),
-    endTimeUnixNano: String(end ?? (rootEnd > start ? rootEnd : start)),
+    endTimeUnixNano: String(endNs < start ? start : endNs),
     attributes,
   };
   if (result) span.status = { code: result.isError ? 2 : 1 };
@@ -143,5 +148,5 @@ const doc = {
 
 const text = JSON.stringify(doc, null, 2) + '\n';
 if (out) {
-  try { writeFileSync(out, text); } catch { fail(`cannot write output: ${out}`, 3); }
+  try { writeFileSync(out, text); } catch (e) { fail(`cannot write output: ${out}${codeOf(e)}`, 3); }
 } else process.stdout.write(text);
