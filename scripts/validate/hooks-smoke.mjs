@@ -826,6 +826,22 @@ if (spawnSync('git', ['--version']).status === 0) {
 
 // IC-139: store-path cache (cachedStoreFor, storeCacheFile)
 {
+  // sanitizeSid (hooks/lib.mjs): keeps [A-Za-z0-9_-] only, then caps the length (default 80)
+  const sidLibUrl = pathToFileURL(path.join(root, 'hooks', 'lib.mjs')).href;
+  const sid = (expr) => {
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', `import * as l from ${JSON.stringify(sidLibUrl)}; console.log(JSON.stringify(${expr}));`], { encoding: 'utf8' });
+    return r.status === 0 ? JSON.parse(r.stdout) : 'CHILD_FAILED';
+  };
+  if (sid('l.sanitizeSid("abc-DEF_123")') !== 'abc-DEF_123') err('hooks/lib.mjs', 'smoke "sanitizeSid keeps word chars": expected abc-DEF_123');
+  if (sid('l.sanitizeSid("a b/c.d:e!f")') !== 'abcdef') err('hooks/lib.mjs', 'smoke "sanitizeSid strips other chars": expected abcdef');
+  if (sid('l.sanitizeSid("x".repeat(100))') !== 'x'.repeat(80)) err('hooks/lib.mjs', 'smoke "sanitizeSid default cap": expected 80 x');
+  if (sid('l.sanitizeSid("a".repeat(79) + "!" + "b".repeat(5))') !== 'a'.repeat(79) + 'b') err('hooks/lib.mjs', 'smoke "sanitizeSid cap after strip": expected 79 a then b');
+  if (sid('l.sanitizeSid("abc", 2)') !== 'ab') err('hooks/lib.mjs', 'smoke "sanitizeSid explicit cap": expected ab');
+  for (const expr of ['""', '"!@#$"', 'undefined', 'null']) {
+    if (sid(`l.sanitizeSid(${expr})`) !== '') err('hooks/lib.mjs', `smoke "sanitizeSid empty result ${expr}": expected empty string`);
+  }
+}
+{
   const sdir = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-sc-state-'));
   const cwdA = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-sc-a-'));
   const cwdB = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-sc-b-'));
