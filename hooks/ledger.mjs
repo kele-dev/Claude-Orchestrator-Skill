@@ -2,9 +2,9 @@
 // SubagentStop hook: appends one line per orchestrator delegation ({ts, tier, status, agent_id}) to <store>/delegations.jsonl, capped at 1000 lines once over 256 KB.
 // Stats mode: `node ledger.mjs --stats <store>` prints one LEDGER line with the pass rate per tier.
 // Store computation: lib.cachedStoreFor (per-session cache of lib.storeFor, primed by session-info and trim-output). Fails open: any error prints nothing and exits 0; never blocks.
-import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { cachedStoreFor, makeDbg, readStdin, writeAtomic } from './lib.mjs';
+import { cachedStoreFor, makeDbg, readBytes, readStdin, writeAtomic } from './lib.mjs';
 
 const dbg = makeDbg('ledger');
 
@@ -24,14 +24,7 @@ function lastAssistantText(path) {
     fd = openSync(path, 'r');
     const size = fstatSync(fd).size;
     const start = Math.max(0, size - TAIL_BYTES);
-    const buf = Buffer.alloc(size - start);
-    let got = 0;
-    while (got < buf.length) {
-      const n = readSync(fd, buf, got, buf.length - got, start + got);
-      if (n === 0) break;
-      got += n;
-    }
-    const lines = buf.subarray(0, got).toString('utf8').split('\n');
+    const lines = readBytes(fd, start, size - start).toString('utf8').split('\n');
     if (start > 0) lines.shift(); // partial first line
     for (let i = lines.length - 1; i >= 0; i--) {
       if (!lines[i].includes('"assistant"')) continue;
