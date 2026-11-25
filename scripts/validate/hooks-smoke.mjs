@@ -510,7 +510,7 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
       }
 
       const stats = spawnSync(process.execPath, [path.join(root, 'hooks', 'ledger.mjs'), '--stats', store], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
-      if (stats.stdout.trim() !== 'LEDGER: haiku-coder 3/5 pass, 2 unknown, sonnet-dev 0/0 pass, 1 unknown') err('hooks/ledger.mjs', `smoke "stats": unexpected output "${stats.stdout.trim()}"`);
+      if (stats.stdout.trim() !== 'LEDGER: haiku-coder 3/5 pass, 2 unknown, sonnet-dev n/a (no pass or fail recorded), 1 unknown') err('hooks/ledger.mjs', `smoke "stats": unexpected output "${stats.stdout.trim()}"`);
       // lock: none left after runs; a stale lock is removed; capping rewrites atomically and keeps the new record
       const lockFile = path.join(store, 'delegations.lock');
       if (fs.existsSync(lockFile)) err('hooks/ledger.mjs', 'smoke "ledger lock": delegations.lock remains after a run');

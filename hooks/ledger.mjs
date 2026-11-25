@@ -139,7 +139,8 @@ function stats(dir) {
   }
   const parts = TIERS.filter((t) => counts.has(t)).map((t) => {
     const c = counts.get(t);
-    return `${t} ${c.pass}/${c.decided} pass${c.unknown > 0 ? `, ${c.unknown} unknown` : ''}`;
+    const head = c.decided > 0 ? `${c.pass}/${c.decided} pass` : 'n/a (no pass or fail recorded)';
+    return `${t} ${head}${c.unknown > 0 ? `, ${c.unknown} unknown` : ''}`;
   });
   return parts.length ? `LEDGER: ${parts.join(', ')}` : NONE;
 }
