@@ -652,8 +652,9 @@ const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
         J({ type: 'user', timestamp: '2026-01-01T00:00:01Z', message: { content: [{ type: 'tool_result', tool_use_id: 'c', content: 'x' }] } }),
       ].join('\n') + '\n');
       const clampRun = spawnSync(process.execPath, [exportPath, tClamp], { encoding: 'utf8', cwd: root });
-      const clampSpan = clampRun.status === 0 ? JSON.parse(clampRun.stdout).resourceSpans[0].scopeSpans[0].spans.find((s) => s.name === 'execute_tool Bash') : null;
-      if (!clampSpan || BigInt(clampSpan.endTimeUnixNano) < BigInt(clampSpan.startTimeUnixNano)) fails('span end clamp: expected end not before start');
+      const clampSpans = clampRun.status === 0 ? JSON.parse(clampRun.stdout).resourceSpans[0].scopeSpans[0].spans : [];
+      const clampSpan = clampSpans.find((s) => s.name === 'execute_tool Bash');
+      if (!clampSpan || clampSpans.some((s) => BigInt(s.endTimeUnixNano) < BigInt(s.startTimeUnixNano))) fails('span end clamp: expected no span end before its start');
       const helpRun = spawnSync(process.execPath, [exportPath, '--help'], { encoding: 'utf8', cwd: root });
       if (helpRun.status !== 0) fails(`--help: expected exit 0, got ${helpRun.status}`);
       // IC-109: no span before 2020; a missing timestamp takes the last earlier one; an unfinished call ends at the last timestamp; no-timestamp transcript uses the file mtime

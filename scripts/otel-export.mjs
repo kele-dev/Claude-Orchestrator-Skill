@@ -101,7 +101,7 @@ const spans = [{
   name: 'invoke_agent orchestrator',
   kind: 1,
   startTimeUnixNano: String(rootStart),
-  endTimeUnixNano: String(rootEnd),
+  endTimeUnixNano: String(rootEnd < rootStart ? rootStart : rootEnd),
   attributes: [
     str('gen_ai.operation.name', 'invoke_agent'),
     str('gen_ai.agent.name', 'orchestrator'),

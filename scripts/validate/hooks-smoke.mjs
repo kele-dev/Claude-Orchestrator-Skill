@@ -824,9 +824,8 @@ if (spawnSync('git', ['--version']).status === 0) {
   }
 }
 
-// IC-139: store-path cache (cachedStoreFor, storeCacheFile)
+// IC-182: sanitizeSid (hooks/lib.mjs): keeps [A-Za-z0-9_-] only, then caps the length (default 80)
 {
-  // sanitizeSid (hooks/lib.mjs): keeps [A-Za-z0-9_-] only, then caps the length (default 80)
   const sidLibUrl = pathToFileURL(path.join(root, 'hooks', 'lib.mjs')).href;
   const sid = (expr) => {
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', `import * as l from ${JSON.stringify(sidLibUrl)}; console.log(JSON.stringify(${expr}));`], { encoding: 'utf8' });
@@ -841,6 +840,7 @@ if (spawnSync('git', ['--version']).status === 0) {
     if (sid(`l.sanitizeSid(${expr})`) !== '') err('hooks/lib.mjs', `smoke "sanitizeSid empty result ${expr}": expected empty string`);
   }
 }
+// IC-139: store-path cache (cachedStoreFor, storeCacheFile)
 {
   const sdir = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-sc-state-'));
   const cwdA = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-sc-a-'));
