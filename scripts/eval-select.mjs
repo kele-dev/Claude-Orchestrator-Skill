@@ -26,7 +26,9 @@ const argValue = (name) => {
 
 let files;
 if (argValue('--files') !== undefined) {
-  files = argValue('--files').split(',').filter(Boolean);
+  const list = argValue('--files');
+  if (list === '') fail('eval-select: --files needs a value');
+  files = list.split(',').filter(Boolean);
 } else if (argValue('--base') !== undefined) {
   const ref = argValue('--base');
   if (!/^[A-Za-z0-9][A-Za-z0-9._\/@^~-]*$/.test(ref)) fail(`eval-select: invalid --base ref ${JSON.stringify(ref)}`);
