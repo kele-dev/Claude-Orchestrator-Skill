@@ -643,6 +643,8 @@ const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
       }
       const missing = spawnSync(process.execPath, [exportPath, path.join(tmp, 'none.jsonl')], { encoding: 'utf8', cwd: root });
       if (missing.status !== 2) fails(`missing file: expected exit 2, got ${missing.status}`);
+      const helpRun = spawnSync(process.execPath, [exportPath, '--help'], { encoding: 'utf8', cwd: root });
+      if (helpRun.status !== 0) fails(`--help: expected exit 0, got ${helpRun.status}`);
       // IC-109: no span before 2020; a missing timestamp takes the last earlier one; an unfinished call ends at the last timestamp; no-timestamp transcript uses the file mtime
       const y2020 = BigInt(Date.parse('2020-01-01T00:00:00Z')) * 1000000n;
       const t109 = path.join(tmp, 'ic109.jsonl');

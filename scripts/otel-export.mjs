@@ -13,8 +13,10 @@ import { readTranscript, entries } from './transcript.mjs';
 
 const SCHEMA_URL = 'https://opentelemetry.io/schemas/1.37.0';
 
+const USAGE = 'usage: node scripts/otel-export.mjs <transcript.jsonl> [--out <file>]';
+
 function fail(msg, code = 2) {
-  process.stderr.write(msg + '\n');
+  process.stderr.write(`otel-export: ${msg}\n`);
   process.exit(code);
 }
 
@@ -22,14 +24,17 @@ const args = process.argv.slice(2);
 let file = null, out = null;
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
-  if (a === '--out') {
+  if (a === '--help' || a === '-h') {
+    process.stdout.write(USAGE + '\n');
+    process.exit(0);
+  } else if (a === '--out') {
     out = args[++i];
     if (out === undefined) fail('--out needs a file');
   } else if (a.startsWith('--')) fail(`unknown option ${a}`);
   else if (file === null) file = a;
   else fail(`unexpected argument ${a}`);
 }
-if (file === null) fail('usage: node scripts/otel-export.mjs <transcript.jsonl> [--out <file>]');
+if (file === null) fail(USAGE);
 
 const abs = path.resolve(file);
 let lines;
