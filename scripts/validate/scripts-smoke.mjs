@@ -136,7 +136,7 @@ const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
     }
 
     {
-      // writeAtomic: replaces content, leaves no temp file, never follows a symlink at the target, fails silently on a stale temp file
+      // writeAtomic: replaces content, leaves no temp file, never follows a symlink at the target, is not blocked by a stale temp file
       const { writeAtomic } = await import(pathToFileURL(path.join(root, 'hooks', 'lib.mjs')).href);
       const wa = path.join(tmp, 'atomic.txt');
       fs.writeFileSync(wa, 'old');
@@ -154,9 +154,11 @@ const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
       }
       const stale = path.join(tmp, 'atomic-stale.txt');
       fs.writeFileSync(stale, 'old');
-      fs.writeFileSync(`${stale}.${process.pid}.tmp`, 'x');
-      writeAtomic(stale, 'new');
-      if (fs.readFileSync(stale, 'utf8') !== 'old') err('hooks/lib.mjs', 'writeAtomic: expected a silent no-op when the temp file already exists');
+      const staleTmp = `${stale}.${process.pid}.tmp`;
+      fs.writeFileSync(staleTmp, 'x');
+      if (writeAtomic(stale, 'new') !== true) err('hooks/lib.mjs', 'writeAtomic: expected true when a stale temp file exists');
+      if (fs.readFileSync(stale, 'utf8') !== 'new') err('hooks/lib.mjs', 'writeAtomic: expected the target replaced with new content despite a stale temp file');
+      if (!fs.existsSync(staleTmp)) err('hooks/lib.mjs', 'writeAtomic: expected the stale temp file left untouched');
     }
 
     // long repeat smoke: [suffix, ORCH_LONG_REPEAT, write marker first, [growth, expect ('' = empty stdout), noReminder]]

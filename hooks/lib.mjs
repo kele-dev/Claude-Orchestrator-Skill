@@ -1,5 +1,6 @@
 // Shared helpers for the orchestrator hooks (stdin read, debug output, env ints, bounded file reads, transcript entry filter).
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, fstatSync, lstatSync, openSync, mkdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -48,10 +49,10 @@ export function stateDir() {
 // Positive integer from an env-style string, else the default.
 export const posInt = (v, d) => (/^[1-9]\d*$/.test(v ?? '') ? Number(v) : d);
 
-// Atomic write: temp file (flag 'wx', so an existing file or symlink is never followed) then rename over the target; fails silently.
+// Atomic write: temp file (flag 'wx', so an existing file or symlink is never followed; the name is unique per call, so a stale temp file cannot block it) then rename over the target; fails silently.
 // Returns true when the rename succeeded, false otherwise (never throws).
 export function writeAtomic(path, data) {
-  const tmp = `${path}.${process.pid}.tmp`;
+  const tmp = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   try {
     writeFileSync(tmp, data, { flag: 'wx' });
     renameSync(tmp, path);
