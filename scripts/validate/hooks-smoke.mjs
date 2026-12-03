@@ -54,6 +54,7 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
     const tstate = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-trimstat-state-'));
     const homeEnv = { HOME: home, USERPROFILE: home, ORCH_STATE_DIR: tstate };
     const store = path.join(home, '.claude', 'orchestrator', pathKey(tcwd));
+    const stats = (...args) => spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', ...args], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
     const statsFile = path.join(store, 'trim-stats-smoke1.jsonl');
     try {
       const payload = { ...trimPayload('npm test'), cwd: tcwd, session_id: 'smoke1' };
@@ -62,7 +63,7 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
       runHook('trim-output.mjs', payload, homeEnv);
       const recs = fs.existsSync(statsFile) ? fs.readFileSync(statsFile, 'utf8').split('\n').filter(Boolean) : [];
       if (recs.length !== 1 || !(JSON.parse(recs[0]).saved > 0)) err('hooks/trim-output.mjs', 'smoke "trim stats record": expected one record with saved > 0');
-      const st = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', store], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+      const st = stats(store);
       if (!/^TRIM: 1 trims, ~\d+ tokens saved \([1-9]\d* bytes\) \(newest session\)$/.test(st.stdout.trim())) err('hooks/trim-output.mjs', `smoke "trim stats --stats": unexpected output "${st.stdout.trim()}"`);
       // IC-135: a session id selects its own file; no id keeps the newest file; unknown id -> none
       const otherFile = path.join(store, 'trim-stats-other.jsonl');
@@ -70,22 +71,22 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
       fs.writeFileSync(otherFile, '{"ts":1,"before":10,"after":2,"saved":50}\n{"ts":1,"before":10,"after":2,"saved":50}\n');
       const future = new Date(Date.now() + 3600e3);
       fs.utimesSync(otherFile, future, future);
-      const bySid = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', store, 'smoke1'], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+      const bySid = stats(store, 'smoke1');
       if (!/^TRIM: 1 trims, ~\d+ tokens saved \([1-9]\d* bytes\)$/.test(bySid.stdout.trim())) err('hooks/trim-output.mjs', `smoke "trim stats session id": unexpected output "${bySid.stdout.trim()}"`);
-      const newest = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', store], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+      const newest = stats(store);
       if (newest.stdout.trim() !== 'TRIM: 2 trims, ~25 tokens saved (100 bytes) (newest session)') err('hooks/trim-output.mjs', `smoke "trim stats newest": unexpected output "${newest.stdout.trim()}"`);
-      const nosuch = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', store, 'nosuch'], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+      const nosuch = stats(store, 'nosuch');
       if (nosuch.stdout.trim() !== 'TRIM: none') err('hooks/trim-output.mjs', `smoke "trim stats unknown session": unexpected output "${nosuch.stdout.trim()}"`);
       // IC-161/IC-175: "unavailable" is for a store that cannot be read; "none" stays for nothing recorded (including a store not created yet)
-      const noStore = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats'], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+      const noStore = stats();
       if (noStore.stdout.trim() !== 'TRIM: unavailable (no store given)') err('hooks/trim-output.mjs', `smoke "trim stats no store": unexpected output "${noStore.stdout.trim()}"`);
-      const noDir = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', path.join(home, 'nosuch-store')], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+      const noDir = stats(path.join(home, 'nosuch-store'));
       if (noDir.stdout.trim() !== 'TRIM: none') err('hooks/trim-output.mjs', `smoke "trim stats missing store": unexpected output "${noDir.stdout.trim()}"`);
       // IC-174: a stats file with content but no parsable line is unavailable, not none
       const badStore = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-trimstat-bad-'));
       try {
         fs.writeFileSync(path.join(badStore, 'trim-stats-bad.jsonl'), 'not json\n');
-        const badOut = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', badStore, 'bad'], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+        const badOut = stats(badStore, 'bad');
         if (badOut.stdout.trim() !== 'TRIM: unavailable (unreadable stats file, 1 unreadable line)') err('hooks/trim-output.mjs', `smoke "trim stats unreadable file": unexpected output "${badOut.stdout.trim()}"`);
       } finally {
         fs.rmSync(badStore, { recursive: true, force: true });
@@ -94,7 +95,7 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
       const isdirStore = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-trimstat-isdir-'));
       try {
         fs.mkdirSync(path.join(isdirStore, 'trim-stats-isdir.jsonl'));
-        const isdirOut = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', isdirStore, 'isdir'], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+        const isdirOut = stats(isdirStore, 'isdir');
         if (!isdirOut.stdout.startsWith('TRIM: unavailable (error:') || !isdirOut.stdout.includes('ORCH_DEBUG=1')) err('hooks/trim-output.mjs', `smoke "trim stats error path": unexpected output "${isdirOut.stdout.trim()}"`);
       } finally {
         fs.rmSync(isdirStore, { recursive: true, force: true });
@@ -109,9 +110,9 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
         fs.writeFileSync(oldF, rec);
         const oldT = new Date(Date.now() - 30 * 24 * 3600e3);
         fs.utimesSync(oldF, oldT, oldT);
-        const proj = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', projStore, '--project'], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+        const proj = stats(projStore, '--project');
         if (proj.stdout.trim() !== 'TRIM: 3 trims, ~6 tokens saved (24 bytes) (all sessions, last 14 days)') err('hooks/trim-output.mjs', `smoke "trim stats project": unexpected output "${proj.stdout.trim()}"`);
-        const projNone = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', path.join(projStore, 'nosuch'), '--project'], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+        const projNone = stats(path.join(projStore, 'nosuch'), '--project');
         if (projNone.stdout.trim() !== 'TRIM: none') err('hooks/trim-output.mjs', `smoke "trim stats project missing store": unexpected output "${projNone.stdout.trim()}"`);
       } finally {
         fs.rmSync(projStore, { recursive: true, force: true });
@@ -120,14 +121,14 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
       const bigFile = path.join(store, 'trim-stats-big.jsonl');
       fs.writeFileSync(bigFile, Array.from({ length: 1200 }, () => JSON.stringify({ ts: 1, before: 10, after: 2, saved: 10, pad: 'x'.repeat(20) })).join('\n') + '\n');
       runHook('trim-output.mjs', { ...trimPayload('npm test'), cwd: tcwd, session_id: 'big' }, homeEnv);
-      const big = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', store, 'big'], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+      const big = stats(store, 'big');
       if (!/^TRIM: 1201 trims, ~\d+ tokens saved \(1[2-9]\d{3,} bytes\)$/.test(big.stdout.trim())) err('hooks/trim-output.mjs', `smoke "trim stats big file": unexpected output "${big.stdout.trim()}"`);
       if (fs.readFileSync(bigFile, 'utf8').split('\n').filter(Boolean).length !== 2) err('hooks/trim-output.mjs', 'smoke "trim stats big file": expected exactly 2 lines after compaction');
       // IC-213: unreadable lines in an over-64 KB file survive compaction and are reported by --stats
       const bigBadFile = path.join(store, 'trim-stats-bigbad.jsonl');
       fs.writeFileSync(bigBadFile, Array.from({ length: 1000 }, () => JSON.stringify({ ts: 1, before: 10, after: 2, saved: 10, pad: 'x'.repeat(80) })).join('\n') + '\nnot json\nnot json\nnot json\n');
       runHook('trim-output.mjs', { ...trimPayload('npm test'), cwd: tcwd, session_id: 'bigbad' }, homeEnv);
-      const bigBad = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', store, 'bigbad'], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+      const bigBad = stats(store, 'bigbad');
       if (!/^TRIM: 1001 trims, ~\d+ tokens saved \(\d+ bytes\), 3 unreadable lines skipped$/.test(bigBad.stdout.trim())) err('hooks/trim-output.mjs', `smoke "trim stats big bad lines": unexpected output "${bigBad.stdout.trim()}"`);
       const bigBadLines = fs.readFileSync(bigBadFile, 'utf8').split('\n').filter(Boolean);
       if (bigBadLines.length !== 2 || JSON.parse(bigBadLines[0]).bad !== 3) err('hooks/trim-output.mjs', `smoke "trim stats big bad lines": expected 2 lines with bad === 3 on the first, got ${bigBadLines.length} lines`);
