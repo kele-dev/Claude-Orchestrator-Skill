@@ -58,13 +58,13 @@ for (let i = 0; i < args.length; i++) {
     strict = true;
   } else if (args[i] === '--threshold') {
     const v = args[++i];
-    if (!/^\d+(\.\d+)?$/.test(v ?? '')) fail('bad --threshold');
+    if (!/^\d+(\.\d+)?$/.test(v ?? '')) fail(`bad --threshold ${v ?? '(missing)'}: expected a non-negative number such as 15`);
     threshold = Number(v);
   } else if (args[i] === '--write') {
     writeTo = args[++i];
-    if (!writeTo || writeTo.startsWith('--')) fail('missing value for --write');
+    if (!writeTo || writeTo.startsWith('--')) fail('missing value for --write: expected an output file path');
   } else if (args[i].startsWith('--')) {
-    fail(`unknown flag ${args[i]}`);
+    fail(`unknown flag ${args[i]}: expected --threshold N, --write <file> or --strict`);
   } else {
     pos.push(args[i]);
   }

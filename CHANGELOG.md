@@ -4,6 +4,15 @@ Per-version release notes. The README keeps only the current version's "Baru di"
 
 ## English
 
+### Unreleased
+- Fixed: ledger stale-lock takeover renames the stale lock and removes it only when its content and age still match, so a fresh lock is never removed; a lock is released only by its owner, and a writer that does not own the lock skips the cap but still appends.
+- Changed: the APPLY recipe moved from every haiku-coder prompt into the team brief (`TYPE: APPLY`); haiku-coder runs the recipe the brief gives.
+- Tests: the validator checks that the Ringkasan (Bahasa Indonesia) names every ORCH_ variable and /orchestrator: command the English README mentions.
+- Fixed: eval-compare errors name the accepted values (`--threshold N`, `--write <file>`, `--strict`); the `EVAL-COMPARE: ERROR` prefix is unchanged.
+- Fixed: otel-export ends a tool span whose result has no timestamp at the last earlier timestamp, not at the transcript end.
+- Fixed: writeAtomic uses a unique temp name per call, so a stale temp file no longer blocks a write.
+- Fixed: the debug log moves to `orchestrator-debug.log.1` at 256 KB and a new log starts (it no longer stops); a symlink at the log path is never written.
+
 ### 1.16.0
 - New: `/orchestrator:maestro` (user-invoked, opt-in per project with `setup`, `on`, `off` and `status`): Codex CLI writes code in a temporary git worktree, and the patch is applied only after path, snapshot and conflict checks; Antigravity CLI (Gemini) reviews with every tool denied; Claude plans and verifies. A quota ledger tracks use, and any non-PASS status falls back to the Claude ladder.
 - Tests: new maestro smoke tests in the validator.

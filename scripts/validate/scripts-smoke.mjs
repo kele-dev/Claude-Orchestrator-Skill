@@ -6,7 +6,7 @@ import { pathToFileURL } from 'url';
 import { spawnSync } from 'child_process';
 
 export async function run(ctx) {
-const { root, err, exists, readText, runHook, rmQuiet } = ctx;
+const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
 
 // 8b. Script smoke tests: digest.mjs and long-session.mjs
 {
@@ -78,6 +78,22 @@ const { root, err, exists, readText, runHook, rmQuiet } = ctx;
     const r8 = runHook('long-session.mjs', incPayload, incEnv);
     if (r8 && !r8.stdout.includes('2 delegations')) err('hooks/long-session.mjs', 'smoke "long incremental 2": expected "2 delegations" in stdout');
     if (fs.existsSync(sidFCount)) err('hooks/long-session.mjs', 'smoke "long incremental 2": expected .count file removed');
+    // IC-214: a transcript rewritten to the same length before the cached offset invalidates the delegation cache
+    const sidR = `${sidA}-r`;
+    const sidRCount = path.join(os.tmpdir(), `orchestrator-long-${sidR}.count`);
+    const rwTranscript = path.join(tmp, 'rewrite.jsonl');
+    fs.writeFileSync(rwTranscript, incLine);
+    const rwPayload = { hook_event_name: 'UserPromptSubmit', session_id: sidR, transcript_path: rwTranscript, cwd: root };
+    const rw1 = runHook('long-session.mjs', rwPayload, incEnv);
+    if (rw1 && rw1.stdout.trim() !== '') err('hooks/long-session.mjs', 'smoke "long rewrite 1": expected empty stdout');
+    const plainBase = JSON.stringify({ type: 'user', message: { content: '' } });
+    const plainLine = JSON.stringify({ type: 'user', message: { content: 'y'.repeat(Buffer.byteLength(incLine) - 1 - Buffer.byteLength(plainBase)) } }) + '\n';
+    if (Buffer.byteLength(plainLine) !== Buffer.byteLength(incLine)) err('hooks/long-session.mjs', 'smoke "long rewrite": fixture line length mismatch');
+    fs.writeFileSync(rwTranscript, plainLine + incLine);
+    const rw2 = runHook('long-session.mjs', rwPayload, incEnv);
+    if (rw2 && rw2.stdout.trim() !== '') err('hooks/long-session.mjs', 'smoke "long rewrite 2": expected empty stdout (a stale cache counts 2 delegations)');
+    fs.rmSync(sidRCount, { force: true });
+    fs.rmSync(path.join(os.tmpdir(), `orchestrator-long-${sidR}`), { force: true });
 
     // IC-020: with ORCH_STATE_DIR empty, markers go to the private per-user dir (0700 on non-Windows)
     const sidS = `${sidA}-s`;
@@ -136,7 +152,7 @@ const { root, err, exists, readText, runHook, rmQuiet } = ctx;
     }
 
     {
-      // writeAtomic: replaces content, leaves no temp file, never follows a symlink at the target, fails silently on a stale temp file
+      // writeAtomic: replaces content, leaves no temp file, never follows a symlink at the target, is not blocked by a stale temp file
       const { writeAtomic } = await import(pathToFileURL(path.join(root, 'hooks', 'lib.mjs')).href);
       const wa = path.join(tmp, 'atomic.txt');
       fs.writeFileSync(wa, 'old');
@@ -154,9 +170,11 @@ const { root, err, exists, readText, runHook, rmQuiet } = ctx;
       }
       const stale = path.join(tmp, 'atomic-stale.txt');
       fs.writeFileSync(stale, 'old');
-      fs.writeFileSync(`${stale}.${process.pid}.tmp`, 'x');
-      writeAtomic(stale, 'new');
-      if (fs.readFileSync(stale, 'utf8') !== 'old') err('hooks/lib.mjs', 'writeAtomic: expected a silent no-op when the temp file already exists');
+      const staleTmp = `${stale}.${process.pid}.tmp`;
+      fs.writeFileSync(staleTmp, 'x');
+      if (writeAtomic(stale, 'new') !== true) err('hooks/lib.mjs', 'writeAtomic: expected true when a stale temp file exists');
+      if (fs.readFileSync(stale, 'utf8') !== 'new') err('hooks/lib.mjs', 'writeAtomic: expected the target replaced with new content despite a stale temp file');
+      if (!fs.existsSync(staleTmp)) err('hooks/lib.mjs', 'writeAtomic: expected the stale temp file left untouched');
     }
 
     // long repeat smoke: [suffix, ORCH_LONG_REPEAT, write marker first, [growth, expect ('' = empty stdout), noReminder]]
@@ -505,6 +523,8 @@ const { root, err, exists, readText, runHook, rmQuiet } = ctx;
     if (r.status !== 2 || !got.startsWith(prefix)) err(`scripts/${script}`, `smoke "bad arg ${args.join(' ')}": expected exit 2 and "${prefix}", got exit ${r.status} "${got}"`);
   };
   bad('eval-compare.mjs', ['x.json', '--write'], 'EVAL-COMPARE: ERROR missing value for --write');
+  bad('eval-compare.mjs', ['x.json', '--threshold', 'abc'], 'EVAL-COMPARE: ERROR bad --threshold abc: expected');
+  bad('eval-compare.mjs', ['x.json', '--nope'], 'EVAL-COMPARE: ERROR unknown flag --nope: expected');
   bad('budget.mjs', ['x.jsonl', '--limit', '0'], 'BUDGET: ERROR invalid --limit "0"');
   bad('digest.mjs', ['x.jsonl', '--last', '0'], 'digest: invalid --last "0"', 'stderr');
   bad('trace-tokens.mjs', ['--foo'], 'TRACE: ERROR unknown option --foo');
@@ -571,7 +591,11 @@ const { root, err, exists, readText, runHook, rmQuiet } = ctx;
     const r = sel(['--files', f]);
     if (r.status !== 0 || JSON.stringify(lines(r)) !== JSON.stringify(want)) err('scripts/eval-select.mjs', `smoke "select ${f}": expected [${want.join(', ')}] with exit 0, got exit ${r.status} [${lines(r).join(', ')}]`);
   }
-  for (const [f, n] of [['hooks/guard-edit.mjs', 12], ['skills/init/SKILL.md', 12], ['agents/haiku-coder.md', 9], ['evals/touches.json', 12], ['scripts/eval-compare.mjs', 12], ['.github/workflows/eval.yml', 12], ['scripts/plan-dag.mjs', 12], ['scripts/digest.mjs', 12], ['scripts/transcript.mjs', 12]]) {
+  // All case directories under evals/ (eval-select treats each as a case), and the subset whose touches prefixes cover agents/haiku-coder.md
+  const evalCaseCount = listDirs('evals').filter((d) => d !== 'results').length;
+  const evalTouches = JSON.parse(fs.readFileSync(path.join(root, 'evals', 'touches.json'), 'utf8'));
+  const evalAgentCount = Object.keys(evalTouches).filter((c) => (evalTouches[c] ?? []).some((p) => 'agents/haiku-coder.md'.startsWith(p))).length;
+  for (const [f, n] of [['hooks/guard-edit.mjs', evalCaseCount], ['skills/init/SKILL.md', evalCaseCount], ['agents/haiku-coder.md', evalAgentCount], ['evals/touches.json', evalCaseCount], ['scripts/eval-compare.mjs', evalCaseCount], ['.github/workflows/eval.yml', evalCaseCount], ['scripts/plan-dag.mjs', evalCaseCount], ['scripts/digest.mjs', evalCaseCount], ['scripts/transcript.mjs', evalCaseCount]]) {
     const r = sel(['--files', f]);
     if (r.status !== 0 || lines(r).length !== n) err('scripts/eval-select.mjs', `smoke "select ${f}": expected ${n} cases with exit 0, got exit ${r.status} and ${lines(r).length} cases`);
   }
@@ -581,6 +605,10 @@ const { root, err, exists, readText, runHook, rmQuiet } = ctx;
     const r = sel(args);
     if (r.status !== 2) err('scripts/eval-select.mjs', `smoke "select ${args.join(' ')}": expected exit 2, got ${r.status}`);
   }
+  const emptyFiles = sel(['--files', '', '--plan']);
+  if (emptyFiles.status !== 2 || lines(emptyFiles).includes('skip=true')) err('scripts/eval-select.mjs', `smoke "plan --files empty": expected exit 2 and no skip=true, got exit ${emptyFiles.status}`);
+  const commaOnly = sel(['--files', ',']);
+  if (commaOnly.status !== 2 || lines(commaOnly).includes('skip=true')) err('scripts/eval-select.mjs', `smoke "files comma-only": expected exit 2 and no skip=true, got exit ${commaOnly.status}`);
   const allCases = Object.keys(JSON.parse(fs.readFileSync(path.join(root, 'evals', 'touches.json'), 'utf8'))).sort().join(',');
   for (const [f, want] of [
     ['README.md', ['selected=', 'case=*', 'skip=true', 'partial=false']],
@@ -592,10 +620,25 @@ const { root, err, exists, readText, runHook, rmQuiet } = ctx;
     const r = sel(['--files', f, '--plan']);
     if (r.status !== 0 || JSON.stringify(lines(r)) !== JSON.stringify(want)) err('scripts/eval-select.mjs', `smoke "plan ${f}": expected [${want.join(' | ')}] with exit 0, got exit ${r.status} [${lines(r).join(' | ')}]`);
   }
-  const headNone = sel(['--base', 'HEAD']);
-  if (headNone.status !== 0 || (headNone.stdout ?? '') !== '') err('scripts/eval-select.mjs', `smoke "select --base HEAD": expected exit 0 and empty output, got exit ${headNone.status}`);
-  const headPlan = sel(['--base', 'HEAD', '--plan']);
-  if (headPlan.status !== 0 || !lines(headPlan).includes('skip=true')) err('scripts/eval-select.mjs', `smoke "plan --base HEAD": expected exit 0 and skip=true, got exit ${headPlan.status}`);
+  for (const content of ['null', '{}']) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-evalsel-'));
+    try {
+      fs.mkdirSync(path.join(tmp, 'scripts'));
+      fs.mkdirSync(path.join(tmp, 'evals'));
+      fs.copyFileSync(path.join(root, 'scripts', 'eval-select.mjs'), path.join(tmp, 'scripts', 'eval-select.mjs'));
+      fs.writeFileSync(path.join(tmp, 'evals', 'touches.json'), content);
+      const r = spawnSync(process.execPath, [path.join(tmp, 'scripts', 'eval-select.mjs'), '--files', 'README.md', '--plan'], { encoding: 'utf8', cwd: tmp });
+      if (r.status !== 2 || !(r.stderr ?? '').startsWith('eval-select: evals/touches.json is empty') || (r.stdout ?? '').includes('skip=true')) err('scripts/eval-select.mjs', `smoke "touches ${content}": expected exit 2 and the empty-map error, got exit ${r.status}`);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+  if (spawnSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd: root }).status === 0) {
+    const headNone = sel(['--base', 'HEAD']);
+    if (headNone.status !== 0 || (headNone.stdout ?? '') !== '') err('scripts/eval-select.mjs', `smoke "select --base HEAD": expected exit 0 and empty output, got exit ${headNone.status}`);
+    const headPlan = sel(['--base', 'HEAD', '--plan']);
+    if (headPlan.status !== 0 || !lines(headPlan).includes('skip=true')) err('scripts/eval-select.mjs', `smoke "plan --base HEAD": expected exit 0 and skip=true, got exit ${headPlan.status}`);
+  } else console.log('note: git unavailable or not a repository, skipping eval-select --base HEAD smokes');
 }
 
 // 8i. Smoke tests: scripts/otel-export.mjs writes GenAI spans without message content (temp dir only)
@@ -636,9 +679,22 @@ const { root, err, exists, readText, runHook, rmQuiet } = ctx;
         chk('Bash duration 2s', dur === 2000000000);
         chk('Agent status error', agent?.status?.code === 2);
         chk('no content captured', !r.stdout.includes('SECRET'));
+        chk('IC-151 fully stamped transcript: empty stderr', r.stderr === '');
       }
       const missing = spawnSync(process.execPath, [exportPath, path.join(tmp, 'none.jsonl')], { encoding: 'utf8', cwd: root });
       if (missing.status !== 2) fails(`missing file: expected exit 2, got ${missing.status}`);
+      // IC-144: a tool result stamped before its call clamps the span end to the start (no negative duration)
+      const tClamp = path.join(tmp, 'ic144.jsonl');
+      fs.writeFileSync(tClamp, [
+        J({ type: 'assistant', timestamp: '2026-01-01T00:00:05Z', message: { id: 'c1', content: [{ type: 'tool_use', id: 'c', name: 'Bash', input: {} }] } }),
+        J({ type: 'user', timestamp: '2026-01-01T00:00:01Z', message: { content: [{ type: 'tool_result', tool_use_id: 'c', content: 'x' }] } }),
+      ].join('\n') + '\n');
+      const clampRun = spawnSync(process.execPath, [exportPath, tClamp], { encoding: 'utf8', cwd: root });
+      const clampSpans = clampRun.status === 0 ? JSON.parse(clampRun.stdout).resourceSpans[0].scopeSpans[0].spans : [];
+      const clampSpan = clampSpans.find((s) => s.name === 'execute_tool Bash');
+      if (!clampSpan || clampSpans.some((s) => BigInt(s.endTimeUnixNano) < BigInt(s.startTimeUnixNano))) fails('span end clamp: expected no span end before its start');
+      const helpRun = spawnSync(process.execPath, [exportPath, '--help'], { encoding: 'utf8', cwd: root });
+      if (helpRun.status !== 0) fails(`--help: expected exit 0, got ${helpRun.status}`);
       // IC-109: no span before 2020; a missing timestamp takes the last earlier one; an unfinished call ends at the last timestamp; no-timestamp transcript uses the file mtime
       const y2020 = BigInt(Date.parse('2020-01-01T00:00:00Z')) * 1000000n;
       const t109 = path.join(tmp, 'ic109.jsonl');
@@ -664,6 +720,20 @@ const { root, err, exists, readText, runHook, rmQuiet } = ctx;
       const r109b = spawnSync(process.execPath, [exportPath, t109b], { encoding: 'utf8', cwd: root });
       if (r109b.status !== 0) fails(`IC-109 no-timestamp exit ${r109b.status}, expected 0`);
       else if (JSON.parse(r109b.stdout).resourceSpans[0].scopeSpans[0].spans.some((s) => BigInt(s.startTimeUnixNano) < y2020)) fails('IC-109 no-timestamp transcript starts before 2020');
+      if (!/otel-export: note: .*file mtime/.test(r109b.stderr)) fails('IC-151 no-timestamp transcript: expected the file mtime note on stderr');
+      // IC-146: a result without timestamp ends at the last earlier timestamp (00:00:05), not the next one (00:00:20)
+      const t146 = path.join(tmp, 'ic146.jsonl');
+      fs.writeFileSync(t146, [
+        J({ type: 'assistant', timestamp: '2026-01-01T00:00:01Z', message: { id: 'z1', content: [{ type: 'tool_use', id: 'z', name: 'Bash', input: {} }] } }),
+        J({ type: 'assistant', timestamp: '2026-01-01T00:00:05Z', message: { id: 'z2', content: [{ type: 'text', text: 'x' }] } }),
+        J({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'z', content: 'x' }] } }),
+        J({ type: 'assistant', timestamp: '2026-01-01T00:00:20Z', message: { id: 'z3', content: [{ type: 'text', text: 'x' }] } }),
+      ].join('\n') + '\n');
+      const r146 = spawnSync(process.execPath, [exportPath, t146], { encoding: 'utf8', cwd: root });
+      let z146 = null;
+      try { z146 = JSON.parse(r146.stdout).resourceSpans[0].scopeSpans[0].spans.find((s) => s.name === 'execute_tool Bash'); } catch { /* reported below */ }
+      if (r146.status !== 0 || !z146 || z146.endTimeUnixNano !== String(BigInt(Date.parse('2026-01-01T00:00:05Z')) * 1000000n)) fails('IC-146 result without timestamp does not end at the last earlier timestamp');
+      if (!/otel-export: note: 1 tool events had no timestamp/.test(r146.stderr)) fails('IC-151 expected the synthesized-timestamp note on stderr');
       // IC-110: a failing --out write exits 3 with a one-line message and no stack trace
       const w110 = spawnSync(process.execPath, [exportPath, transcript, '--out', tmp], { encoding: 'utf8', cwd: root });
       if (w110.status !== 3) fails(`IC-110 expected exit 3, got ${w110.status}`);

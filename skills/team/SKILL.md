@@ -44,7 +44,7 @@ Team mode is `orchestrator:on` with parallel execution (the main session never e
 ## 3. VERIFY (main session)
 - After the wave (isolate: after APPLY): compare `git status --porcelain` with the baseline and flag only files changed since it that no lane owns (earlier user edits, the PRD and `.claude/worktrees/` are never flagged). Such a file is a violation: ask the lanes' reports (FILES) which lane did it and handle it per the "changed a file outside its owned list" rule below.
 - Per lane: check its own files only (`git diff -- <owned files>`) and run its verification command yourself. Other verify rules: `modes.md`.
-- `isolate=worktree`: follow the wave order in Budget; per-lane checks run inside the lane worktree, and `TYPE: APPLY` (owned files, worktree path from the lane's report) comes before the union check.
+- `isolate=worktree`: follow the wave order in Budget; per-lane checks run inside the lane worktree, and `TYPE: APPLY` (owned files, worktree path from the lane's report, and the brief carries the recipe: `git -C <wt> add -N -- <owned files>`, then `git -C <wt> diff --binary HEAD -- <owned files> | git apply`; only if that succeeded, `git worktree remove --force <wt>`; then `git status --porcelain` must show only owned files changed) comes before the union check.
 
 ## 4. FIX loop
 - Re-run only the failed lanes (`modes.md`: fix loop).

@@ -13,8 +13,8 @@ disable-model-invocation: true
 - Plugin version: `version` from `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json`; if that variable is not resolved, read `.claude-plugin/plugin.json` two folders above this skill's folder; if neither works, show `unknown`.
 - Guards: `active` when the session-start context has a `Guards: active` line (printed only by the Node hooks); `off` when it has `Guards: off`; also report the read guard as `off` when that line says `read guard off` or `ORCH_READ_GUARD=off`; otherwise `inactive: hooks did not run (Node 18+ not on PATH?)`. The store line does not prove this: the skills can compute the store without Node.
 - `<store>`: the path (outside git it uses the project root; say "not a git repo").
-- Lessons: each `<store>/lessons/*.md` -> file name + its frontmatter `description` (frontmatter only). Flag whether `learned-map` exists; if missing, suggest `/orchestrator:init`.
-- Checkpoints: each `<store>/checkpoints/*.md` -> name, its `Task:` line, its `Updated:` line. If any exist, suggest `/orchestrator:resume <name>`. Also list legacy `<main>/.claude/orchestrator/checkpoints/*.md`, marked "(legacy)" (`legacy.md` in the `orchestrator:learn` folder; only if legacy files exist).
+- Lessons: ONE row: the `<store>/lessons/*.md` file names, comma-separated, plus whether `learned-map` exists; if missing, suggest `/orchestrator:init`. An empty list shows "none".
+- Checkpoints: ONE row: `name (Task)` per `<store>/checkpoints/*.md` (its `Task:` line), comma-separated; legacy `<main>/.claude/orchestrator/checkpoints/*.md` go in the same row marked "(legacy)" (`legacy.md` in the `orchestrator:learn` folder; only if legacy files exist); max 5, then "+N more". An empty list shows "none". If any exist, suggest `/orchestrator:resume <slug>`.
 - Legacy: flag if `<main>/.claude/skills/learned-*/SKILL.md` or the legacy checkpoints exist, and suggest per `legacy.md` (`orchestrator:learn` folder; only if legacy files exist).
 - Session: delegations so far per agent (haiku-coder, sonnet-dev, opus-planner, opus-reviewer), counted from this conversation; "unknown" after a compaction.
 - Main-session tokens: run `node "${CLAUDE_PLUGIN_ROOT}/scripts/budget.mjs" auto --main` (fall back to the plugin root used for the version) and show its MAIN line as one row; sub-agent total: same command without --main.
@@ -26,5 +26,5 @@ disable-model-invocation: true
 - Show the defaults and ceilings from `caps.md` in this skill's folder (it mirrors the `## Budget` bullets of `team` and `autopilot`; read those only if `caps.md` is missing); never restate numbers from memory. A cap the user sets (`lanes=N`, `batches=N`) is never raised.
 
 ## Report
-- One table `Item | Value`, max 16 rows (put the caps in one row if more are needed), then at most 2 suggestion lines (init / resume / legacy).
+- One table `Item | Value`, max 16 rows; Lessons and Checkpoints are each one row within the 16 (put the caps in one row if more are needed), then at most 2 suggestion lines (init / resume / legacy).
 - No preamble. Reply in the user's language.

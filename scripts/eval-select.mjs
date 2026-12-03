@@ -26,7 +26,10 @@ const argValue = (name) => {
 
 let files;
 if (argValue('--files') !== undefined) {
-  files = argValue('--files').split(',').filter(Boolean);
+  const list = argValue('--files');
+  if (list === '') fail('eval-select: --files needs a value');
+  files = list.split(',').filter(Boolean);
+  if (files.length === 0) fail('eval-select: --files needs at least one path');
 } else if (argValue('--base') !== undefined) {
   const ref = argValue('--base');
   if (!/^[A-Za-z0-9][A-Za-z0-9._\/@^~-]*$/.test(ref)) fail(`eval-select: invalid --base ref ${JSON.stringify(ref)}`);
@@ -43,6 +46,8 @@ try {
 } catch (e) {
   fail(`eval-select: cannot read evals/touches.json (${e.message})`);
 }
+
+if (touches === null || typeof touches !== 'object' || Array.isArray(touches) || Object.keys(touches).length === 0) fail('eval-select: evals/touches.json is empty or not an object');
 
 const cases = Object.keys(touches);
 const prefixesOf = (c) => (Array.isArray(touches[c]) ? touches[c] : []);

@@ -51,8 +51,10 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
     // IC-073: a trim appends one record to <store>/trim-stats-<session>.jsonl; --stats sums it; ORCH_NO_TRIM writes nothing
     const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'orch-trimstat-home-')));
     const tcwd = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'orch-trimstat-cwd-')));
-    const homeEnv = { HOME: home, USERPROFILE: home };
+    const tstate = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-trimstat-state-'));
+    const homeEnv = { HOME: home, USERPROFILE: home, ORCH_STATE_DIR: tstate };
     const store = path.join(home, '.claude', 'orchestrator', pathKey(tcwd));
+    const stats = (...args) => spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', ...args], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
     const statsFile = path.join(store, 'trim-stats-smoke1.jsonl');
     try {
       const payload = { ...trimPayload('npm test'), cwd: tcwd, session_id: 'smoke1' };
@@ -61,7 +63,7 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
       runHook('trim-output.mjs', payload, homeEnv);
       const recs = fs.existsSync(statsFile) ? fs.readFileSync(statsFile, 'utf8').split('\n').filter(Boolean) : [];
       if (recs.length !== 1 || !(JSON.parse(recs[0]).saved > 0)) err('hooks/trim-output.mjs', 'smoke "trim stats record": expected one record with saved > 0');
-      const st = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', store], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+      const st = stats(store);
       if (!/^TRIM: 1 trims, ~\d+ tokens saved \([1-9]\d* bytes\) \(newest session\)$/.test(st.stdout.trim())) err('hooks/trim-output.mjs', `smoke "trim stats --stats": unexpected output "${st.stdout.trim()}"`);
       // IC-135: a session id selects its own file; no id keeps the newest file; unknown id -> none
       const otherFile = path.join(store, 'trim-stats-other.jsonl');
@@ -69,22 +71,22 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
       fs.writeFileSync(otherFile, '{"ts":1,"before":10,"after":2,"saved":50}\n{"ts":1,"before":10,"after":2,"saved":50}\n');
       const future = new Date(Date.now() + 3600e3);
       fs.utimesSync(otherFile, future, future);
-      const bySid = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', store, 'smoke1'], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+      const bySid = stats(store, 'smoke1');
       if (!/^TRIM: 1 trims, ~\d+ tokens saved \([1-9]\d* bytes\)$/.test(bySid.stdout.trim())) err('hooks/trim-output.mjs', `smoke "trim stats session id": unexpected output "${bySid.stdout.trim()}"`);
-      const newest = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', store], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+      const newest = stats(store);
       if (newest.stdout.trim() !== 'TRIM: 2 trims, ~25 tokens saved (100 bytes) (newest session)') err('hooks/trim-output.mjs', `smoke "trim stats newest": unexpected output "${newest.stdout.trim()}"`);
-      const nosuch = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', store, 'nosuch'], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+      const nosuch = stats(store, 'nosuch');
       if (nosuch.stdout.trim() !== 'TRIM: none') err('hooks/trim-output.mjs', `smoke "trim stats unknown session": unexpected output "${nosuch.stdout.trim()}"`);
       // IC-161/IC-175: "unavailable" is for a store that cannot be read; "none" stays for nothing recorded (including a store not created yet)
-      const noStore = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats'], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+      const noStore = stats();
       if (noStore.stdout.trim() !== 'TRIM: unavailable (no store given)') err('hooks/trim-output.mjs', `smoke "trim stats no store": unexpected output "${noStore.stdout.trim()}"`);
-      const noDir = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', path.join(home, 'nosuch-store')], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+      const noDir = stats(path.join(home, 'nosuch-store'));
       if (noDir.stdout.trim() !== 'TRIM: none') err('hooks/trim-output.mjs', `smoke "trim stats missing store": unexpected output "${noDir.stdout.trim()}"`);
       // IC-174: a stats file with content but no parsable line is unavailable, not none
       const badStore = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-trimstat-bad-'));
       try {
         fs.writeFileSync(path.join(badStore, 'trim-stats-bad.jsonl'), 'not json\n');
-        const badOut = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', badStore, 'bad'], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+        const badOut = stats(badStore, 'bad');
         if (badOut.stdout.trim() !== 'TRIM: unavailable (unreadable stats file, 1 unreadable line)') err('hooks/trim-output.mjs', `smoke "trim stats unreadable file": unexpected output "${badOut.stdout.trim()}"`);
       } finally {
         fs.rmSync(badStore, { recursive: true, force: true });
@@ -93,7 +95,7 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
       const isdirStore = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-trimstat-isdir-'));
       try {
         fs.mkdirSync(path.join(isdirStore, 'trim-stats-isdir.jsonl'));
-        const isdirOut = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', isdirStore, 'isdir'], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+        const isdirOut = stats(isdirStore, 'isdir');
         if (!isdirOut.stdout.startsWith('TRIM: unavailable (error:') || !isdirOut.stdout.includes('ORCH_DEBUG=1')) err('hooks/trim-output.mjs', `smoke "trim stats error path": unexpected output "${isdirOut.stdout.trim()}"`);
       } finally {
         fs.rmSync(isdirStore, { recursive: true, force: true });
@@ -108,9 +110,9 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
         fs.writeFileSync(oldF, rec);
         const oldT = new Date(Date.now() - 30 * 24 * 3600e3);
         fs.utimesSync(oldF, oldT, oldT);
-        const proj = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', projStore, '--project'], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+        const proj = stats(projStore, '--project');
         if (proj.stdout.trim() !== 'TRIM: 3 trims, ~6 tokens saved (24 bytes) (all sessions, last 14 days)') err('hooks/trim-output.mjs', `smoke "trim stats project": unexpected output "${proj.stdout.trim()}"`);
-        const projNone = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', path.join(projStore, 'nosuch'), '--project'], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+        const projNone = stats(path.join(projStore, 'nosuch'), '--project');
         if (projNone.stdout.trim() !== 'TRIM: none') err('hooks/trim-output.mjs', `smoke "trim stats project missing store": unexpected output "${projNone.stdout.trim()}"`);
       } finally {
         fs.rmSync(projStore, { recursive: true, force: true });
@@ -119,14 +121,14 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
       const bigFile = path.join(store, 'trim-stats-big.jsonl');
       fs.writeFileSync(bigFile, Array.from({ length: 1200 }, () => JSON.stringify({ ts: 1, before: 10, after: 2, saved: 10, pad: 'x'.repeat(20) })).join('\n') + '\n');
       runHook('trim-output.mjs', { ...trimPayload('npm test'), cwd: tcwd, session_id: 'big' }, homeEnv);
-      const big = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', store, 'big'], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+      const big = stats(store, 'big');
       if (!/^TRIM: 1201 trims, ~\d+ tokens saved \(1[2-9]\d{3,} bytes\)$/.test(big.stdout.trim())) err('hooks/trim-output.mjs', `smoke "trim stats big file": unexpected output "${big.stdout.trim()}"`);
       if (fs.readFileSync(bigFile, 'utf8').split('\n').filter(Boolean).length !== 2) err('hooks/trim-output.mjs', 'smoke "trim stats big file": expected exactly 2 lines after compaction');
       // IC-213: unreadable lines in an over-64 KB file survive compaction and are reported by --stats
       const bigBadFile = path.join(store, 'trim-stats-bigbad.jsonl');
       fs.writeFileSync(bigBadFile, Array.from({ length: 1000 }, () => JSON.stringify({ ts: 1, before: 10, after: 2, saved: 10, pad: 'x'.repeat(80) })).join('\n') + '\nnot json\nnot json\nnot json\n');
       runHook('trim-output.mjs', { ...trimPayload('npm test'), cwd: tcwd, session_id: 'bigbad' }, homeEnv);
-      const bigBad = spawnSync(process.execPath, [path.join(root, 'hooks', 'trim-output.mjs'), '--stats', store, 'bigbad'], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+      const bigBad = stats(store, 'bigbad');
       if (!/^TRIM: 1001 trims, ~\d+ tokens saved \(\d+ bytes\), 3 unreadable lines skipped$/.test(bigBad.stdout.trim())) err('hooks/trim-output.mjs', `smoke "trim stats big bad lines": unexpected output "${bigBad.stdout.trim()}"`);
       const bigBadLines = fs.readFileSync(bigBadFile, 'utf8').split('\n').filter(Boolean);
       if (bigBadLines.length !== 2 || JSON.parse(bigBadLines[0]).bad !== 3) err('hooks/trim-output.mjs', `smoke "trim stats big bad lines": expected 2 lines with bad === 3 on the first, got ${bigBadLines.length} lines`);
@@ -148,6 +150,7 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
       fs.rmSync(tcwd, { recursive: true, force: true });
+      fs.rmSync(tstate, { recursive: true, force: true });
     }
   }
   {
@@ -259,6 +262,25 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
   r = sessionInfo(root);
   if (r && (r.status !== 0 || !r.stdout.includes('Orchestrator store:'))) {
     err('hooks/session-info.mjs', `smoke "session-info": exit ${r.status}, expected "Orchestrator store:" in stdout`);
+  }
+  {
+    // IC-133: SessionStart prunes per-session state files older than 7 days
+    const sdir = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-prune-'));
+    try {
+      const old = new Date(Date.now() - 8 * 864e5);
+      for (const name of ['orchestrator-long-old', 'orchestrator-read-old', 'unrelated-old']) {
+        fs.writeFileSync(path.join(sdir, name), 'x');
+        fs.utimesSync(path.join(sdir, name), old, old);
+      }
+      fs.writeFileSync(path.join(sdir, 'orchestrator-long-new'), 'x');
+      const pr = sessionInfo(root, { ORCH_STATE_DIR: sdir });
+      const has = (n) => fs.existsSync(path.join(sdir, n));
+      if (!pr || pr.status !== 0 || has('orchestrator-long-old') || has('orchestrator-read-old') || !has('orchestrator-long-new') || !has('unrelated-old')) {
+        err('hooks/session-info.mjs', 'smoke "prune state": per-session state files not pruned as expected');
+      }
+    } finally {
+      rmQuiet(sdir, { recursive: true });
+    }
   }
   {
     // rules injection must not depend on cat: rules.mjs prints rules.md, hooks.json falls back with a visible node warning
@@ -412,6 +434,36 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
   }
 
   {
+    // IC-120: at the 256 KB cap the debug log moves to orchestrator-debug.log.1 and a new log starts; a symlink at the log path is never written
+    const rtmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-dbgrot-'));
+    fs.writeFileSync(path.join(rtmp, 'orchestrator-debug.log'), 'x'.repeat(256 * 1024));
+    const rl = rawHook('long-session.mjs', { ORCH_DEBUG: '1', TMPDIR: rtmp, TMP: rtmp, TEMP: rtmp });
+    let rotText = null;
+    try { rotText = fs.readFileSync(path.join(rtmp, 'orchestrator-debug.log'), 'utf8'); } catch { /* reported below */ }
+    const rotSize = fs.existsSync(path.join(rtmp, 'orchestrator-debug.log.1')) ? fs.statSync(path.join(rtmp, 'orchestrator-debug.log.1')).size : -1;
+    if (rl.status !== 0 || rotText === null || rotSize !== 256 * 1024) err('hooks/lib.mjs', 'smoke "debug log rotation": expected exit 0 and orchestrator-debug.log.1 of 256 KB');
+    else if (!rotText.startsWith('orchestrator long-session:') || rotText.includes('x'.repeat(8))) err('hooks/lib.mjs', 'smoke "debug log rotation": expected a new log with the hook prefix only');
+    fs.rmSync(rtmp, { recursive: true, force: true });
+
+    const stmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-dbgsym-'));
+    try {
+      const victim = path.join(stmp, 'victim.txt');
+      const missing = path.join(stmp, 'missing.txt');
+      fs.writeFileSync(victim, 'keep');
+      fs.symlinkSync(victim, path.join(stmp, 'orchestrator-debug.log'));
+      rawHook('long-session.mjs', { ORCH_DEBUG: '1', TMPDIR: stmp, TMP: stmp, TEMP: stmp });
+      if (fs.readFileSync(victim, 'utf8') !== 'keep') err('hooks/lib.mjs', 'smoke "debug log symlink": expected the symlink target unchanged');
+      fs.rmSync(path.join(stmp, 'orchestrator-debug.log'), { force: true });
+      fs.symlinkSync(missing, path.join(stmp, 'orchestrator-debug.log'));
+      rawHook('long-session.mjs', { ORCH_DEBUG: '1', TMPDIR: stmp, TMP: stmp, TEMP: stmp });
+      if (fs.existsSync(missing)) err('hooks/lib.mjs', 'smoke "debug log dangling symlink": expected the missing target to stay absent');
+    } catch (e) {
+      if (e?.code !== 'EPERM' && e?.code !== 'EACCES') throw e;
+    }
+    fs.rmSync(stmp, { recursive: true, force: true });
+  }
+
+  {
     // IC-072: read guard denies a whole-file main-session Read of a large file once per session; repeat, small file, subagent, ranged read and kill switch pass
     const rdir = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-readguard-'));
     const sid = `smoke-read-${process.pid}-${Date.now()}`;
@@ -510,7 +562,7 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
       }
 
       const stats = spawnSync(process.execPath, [path.join(root, 'hooks', 'ledger.mjs'), '--stats', store], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
-      if (stats.stdout.trim() !== 'LEDGER: haiku-coder 3/5 pass, 2 unknown, sonnet-dev 0/0 pass, 1 unknown') err('hooks/ledger.mjs', `smoke "stats": unexpected output "${stats.stdout.trim()}"`);
+      if (stats.stdout.trim() !== 'LEDGER: haiku-coder 3/5 pass, 2 unknown, sonnet-dev n/a (no pass or fail recorded), 1 unknown') err('hooks/ledger.mjs', `smoke "stats": unexpected output "${stats.stdout.trim()}"`);
       // lock: none left after runs; a stale lock is removed; capping rewrites atomically and keeps the new record
       const lockFile = path.join(store, 'delegations.lock');
       if (fs.existsSync(lockFile)) err('hooks/ledger.mjs', 'smoke "ledger lock": delegations.lock remains after a run');
@@ -523,10 +575,48 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
       const capped = ledgerLines();
       if (capped.length !== 1001 || JSON.parse(capped.at(-1)).agent_id !== 'cap-last') err('hooks/ledger.mjs', `smoke "ledger cap": expected 1001 lines ending with the new record, got ${capped.length}`);
       if (fs.existsSync(lockFile)) err('hooks/ledger.mjs', 'smoke "ledger stale lock": expected the stale lock removed and no lock left');
+      const staleLeft = () => fs.readdirSync(store).filter((n) => /^delegations\.lock\..*\.stale$/.test(n));
+      if (staleLeft().length) err('hooks/ledger.mjs', `smoke "ledger stale lock": takeover left ${staleLeft().join(', ')}`);
+
+      // IC-143 (b): a fresh lock of another writer is never removed or replaced; the record is still appended (after the ~500 ms wait)
+      fs.writeFileSync(lockFile, 'other-token');
+      const before = ledgerLines().length;
+      r = runHook('ledger.mjs', payload({ agent_type: 'orchestrator:haiku-coder', agent_id: 'fresh-lock', last_assistant_message: 'STATUS: SUCCESS' }), homeEnv);
+      if (r && (r.status !== 0 || r.stdout.trim() !== '')) err('hooks/ledger.mjs', 'smoke "ledger fresh lock": expected exit 0 and empty stdout');
+      const afterFresh = ledgerLines();
+      if (afterFresh.length !== before + 1 || JSON.parse(afterFresh.at(-1)).agent_id !== 'fresh-lock') err('hooks/ledger.mjs', 'smoke "ledger fresh lock": expected the record appended despite the held lock');
+      if (!fs.existsSync(lockFile) || fs.readFileSync(lockFile, 'utf8') !== 'other-token') err('hooks/ledger.mjs', 'smoke "ledger fresh lock": a fresh lock of another writer was removed or replaced');
+      if (staleLeft().length) err('hooks/ledger.mjs', 'smoke "ledger fresh lock": unexpected .stale file left');
+      fs.rmSync(lockFile, { force: true });
+
+      // IC-143 (c) race, probabilistic (a pass does not prove the absence of the race; a failure is real): 6 concurrent
+      // hooks against a stale lock and a ledger over 256 KB (each holder caps); all 6 records must survive, no lock or .stale left.
+      fs.writeFileSync(file, fillerLine.repeat(1500));
+      fs.writeFileSync(lockFile, '1');
+      fs.utimesSync(lockFile, old, old);
+      const ids = Array.from({ length: 6 }, (_, i) => `race-${i}`);
+      const driver = `import { spawn } from 'node:child_process';
+const [hook, env, payloads] = [${JSON.stringify(path.join(root, 'hooks', 'ledger.mjs'))}, process.env, ${JSON.stringify(ids.map((id) => JSON.stringify(payload({ agent_type: 'orchestrator:haiku-coder', agent_id: id, last_assistant_message: 'STATUS: SUCCESS' }))))}];
+await Promise.all(payloads.map((p) => new Promise((res) => {
+  const c = spawn(process.execPath, [hook], { env, cwd: ${JSON.stringify(root)}, stdio: ['pipe', 'ignore', 'ignore'] });
+  c.on('close', res);
+  c.on('error', res);
+  c.stdin.end(p);
+})));`;
+      const race = spawnSync(process.execPath, ['--input-type=module', '-e', driver], { encoding: 'utf8', timeout: 15000, env: { ...process.env, ORCH_GUARD: '', ORCH_NO_TRIM: '', CLAUDE_PROJECT_DIR: root, ORCH_STATE_DIR: os.tmpdir(), ...homeEnv } });
+      if (race.status !== 0) err('hooks/ledger.mjs', `smoke "ledger race": driver failed (${race.status}) ${String(race.stderr).trim().slice(0, 200)}`);
+      const raced = new Set(ledgerLines().map((l) => JSON.parse(l).agent_id));
+      const lost = ids.filter((id) => !raced.has(id));
+      if (lost.length) err('hooks/ledger.mjs', `smoke "ledger race": lost records ${lost.join(', ')}`);
+      if (fs.existsSync(lockFile)) err('hooks/ledger.mjs', 'smoke "ledger race": delegations.lock left');
+      if (staleLeft().length) err('hooks/ledger.mjs', 'smoke "ledger race": .stale file left');
 
       const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-ledger-empty-'));
       const none = spawnSync(process.execPath, [path.join(root, 'hooks', 'ledger.mjs'), '--stats', emptyDir], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
       if (none.stdout.trim() !== 'LEDGER: no delegations') err('hooks/ledger.mjs', 'smoke "stats empty": expected "LEDGER: no delegations"');
+      // IC-156: --stats without a store says the ledger is unavailable, not that there were no delegations
+      const noStore = spawnSync(process.execPath, [path.join(root, 'hooks', 'ledger.mjs'), '--stats'], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+      if (noStore.status !== 0 || noStore.stdout.trim() !== 'LEDGER: unavailable (no store given)') err('hooks/ledger.mjs', 'smoke "stats no store": expected exit 0 and "LEDGER: unavailable (no store given)"');
 
       const bad = spawnSync(process.execPath, [path.join(root, 'hooks', 'ledger.mjs')], { input: '{bad', encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv, ORCH_DEBUG: '' } });
       if (bad.status !== 0 || bad.stdout.trim() !== '') err('hooks/ledger.mjs', 'smoke "invalid stdin": expected exit 0 and empty stdout');
@@ -824,6 +914,22 @@ if (spawnSync('git', ['--version']).status === 0) {
   }
 }
 
+// IC-182: sanitizeSid (hooks/lib.mjs): keeps [A-Za-z0-9_-] only, then caps the length (default 80)
+{
+  const sidLibUrl = pathToFileURL(path.join(root, 'hooks', 'lib.mjs')).href;
+  const sid = (expr) => {
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', `import * as l from ${JSON.stringify(sidLibUrl)}; console.log(JSON.stringify(${expr}));`], { encoding: 'utf8' });
+    return r.status === 0 ? JSON.parse(r.stdout) : 'CHILD_FAILED';
+  };
+  if (sid('l.sanitizeSid("abc-DEF_123")') !== 'abc-DEF_123') err('hooks/lib.mjs', 'smoke "sanitizeSid keeps word chars": expected abc-DEF_123');
+  if (sid('l.sanitizeSid("a b/c.d:e!f")') !== 'abcdef') err('hooks/lib.mjs', 'smoke "sanitizeSid strips other chars": expected abcdef');
+  if (sid('l.sanitizeSid("x".repeat(100))') !== 'x'.repeat(80)) err('hooks/lib.mjs', 'smoke "sanitizeSid default cap": expected 80 x');
+  if (sid('l.sanitizeSid("a".repeat(79) + "!" + "b".repeat(5))') !== 'a'.repeat(79) + 'b') err('hooks/lib.mjs', 'smoke "sanitizeSid cap after strip": expected 79 a then b');
+  if (sid('l.sanitizeSid("abc", 2)') !== 'ab') err('hooks/lib.mjs', 'smoke "sanitizeSid explicit cap": expected ab');
+  for (const expr of ['""', '"!@#$"', 'undefined', 'null']) {
+    if (sid(`l.sanitizeSid(${expr})`) !== '') err('hooks/lib.mjs', `smoke "sanitizeSid empty result ${expr}": expected empty string`);
+  }
+}
 // IC-139: store-path cache (cachedStoreFor, storeCacheFile)
 {
   const sdir = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-sc-state-'));
