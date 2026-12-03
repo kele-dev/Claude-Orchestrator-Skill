@@ -170,7 +170,7 @@ function record(input) {
 
 // Pass rate per tier from <store>/delegations.jsonl; bad lines and unknown tiers are skipped. "?" (no STATUS found) is unknown, not a failure.
 function stats(dir) {
-  if (typeof dir !== 'string' || dir === '') return NONE;
+  if (typeof dir !== 'string' || dir === '') return 'LEDGER: unavailable (no store given)';
   const counts = new Map();
   try {
     for (const line of readFileSync(join(dir, 'delegations.jsonl'), 'utf8').split('\n')) {

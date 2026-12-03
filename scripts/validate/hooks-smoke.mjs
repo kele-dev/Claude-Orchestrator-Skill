@@ -595,6 +595,9 @@ await Promise.all(payloads.map((p) => new Promise((res) => {
       const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-ledger-empty-'));
       const none = spawnSync(process.execPath, [path.join(root, 'hooks', 'ledger.mjs'), '--stats', emptyDir], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
       if (none.stdout.trim() !== 'LEDGER: no delegations') err('hooks/ledger.mjs', 'smoke "stats empty": expected "LEDGER: no delegations"');
+      // IC-156: --stats without a store says the ledger is unavailable, not that there were no delegations
+      const noStore = spawnSync(process.execPath, [path.join(root, 'hooks', 'ledger.mjs'), '--stats'], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
+      if (noStore.status !== 0 || noStore.stdout.trim() !== 'LEDGER: unavailable (no store given)') err('hooks/ledger.mjs', 'smoke "stats no store": expected exit 0 and "LEDGER: unavailable (no store given)"');
 
       const bad = spawnSync(process.execPath, [path.join(root, 'hooks', 'ledger.mjs')], { input: '{bad', encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv, ORCH_DEBUG: '' } });
       if (bad.status !== 0 || bad.stdout.trim() !== '') err('hooks/ledger.mjs', 'smoke "invalid stdin": expected exit 0 and empty stdout');
