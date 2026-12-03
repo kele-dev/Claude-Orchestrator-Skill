@@ -505,6 +505,8 @@ const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
     if (r.status !== 2 || !got.startsWith(prefix)) err(`scripts/${script}`, `smoke "bad arg ${args.join(' ')}": expected exit 2 and "${prefix}", got exit ${r.status} "${got}"`);
   };
   bad('eval-compare.mjs', ['x.json', '--write'], 'EVAL-COMPARE: ERROR missing value for --write');
+  bad('eval-compare.mjs', ['x.json', '--threshold', 'abc'], 'EVAL-COMPARE: ERROR bad --threshold abc: expected');
+  bad('eval-compare.mjs', ['x.json', '--nope'], 'EVAL-COMPARE: ERROR unknown flag --nope: expected');
   bad('budget.mjs', ['x.jsonl', '--limit', '0'], 'BUDGET: ERROR invalid --limit "0"');
   bad('digest.mjs', ['x.jsonl', '--last', '0'], 'digest: invalid --last "0"', 'stderr');
   bad('trace-tokens.mjs', ['--foo'], 'TRACE: ERROR unknown option --foo');
