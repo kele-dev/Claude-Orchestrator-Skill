@@ -78,6 +78,22 @@ const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
     const r8 = runHook('long-session.mjs', incPayload, incEnv);
     if (r8 && !r8.stdout.includes('2 delegations')) err('hooks/long-session.mjs', 'smoke "long incremental 2": expected "2 delegations" in stdout');
     if (fs.existsSync(sidFCount)) err('hooks/long-session.mjs', 'smoke "long incremental 2": expected .count file removed');
+    // IC-214: a transcript rewritten to the same length before the cached offset invalidates the delegation cache
+    const sidR = `${sidA}-r`;
+    const sidRCount = path.join(os.tmpdir(), `orchestrator-long-${sidR}.count`);
+    const rwTranscript = path.join(tmp, 'rewrite.jsonl');
+    fs.writeFileSync(rwTranscript, incLine);
+    const rwPayload = { hook_event_name: 'UserPromptSubmit', session_id: sidR, transcript_path: rwTranscript, cwd: root };
+    const rw1 = runHook('long-session.mjs', rwPayload, incEnv);
+    if (rw1 && rw1.stdout.trim() !== '') err('hooks/long-session.mjs', 'smoke "long rewrite 1": expected empty stdout');
+    const plainBase = JSON.stringify({ type: 'user', message: { content: '' } });
+    const plainLine = JSON.stringify({ type: 'user', message: { content: 'y'.repeat(Buffer.byteLength(incLine) - 1 - Buffer.byteLength(plainBase)) } }) + '\n';
+    if (Buffer.byteLength(plainLine) !== Buffer.byteLength(incLine)) err('hooks/long-session.mjs', 'smoke "long rewrite": fixture line length mismatch');
+    fs.writeFileSync(rwTranscript, plainLine + incLine);
+    const rw2 = runHook('long-session.mjs', rwPayload, incEnv);
+    if (rw2 && rw2.stdout.trim() !== '') err('hooks/long-session.mjs', 'smoke "long rewrite 2": expected empty stdout (a stale cache counts 2 delegations)');
+    fs.rmSync(sidRCount, { force: true });
+    fs.rmSync(path.join(os.tmpdir(), `orchestrator-long-${sidR}`), { force: true });
 
     // IC-020: with ORCH_STATE_DIR empty, markers go to the private per-user dir (0700 on non-Windows)
     const sidS = `${sidA}-s`;
@@ -663,6 +679,7 @@ const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
         chk('Bash duration 2s', dur === 2000000000);
         chk('Agent status error', agent?.status?.code === 2);
         chk('no content captured', !r.stdout.includes('SECRET'));
+        chk('IC-151 fully stamped transcript: empty stderr', r.stderr === '');
       }
       const missing = spawnSync(process.execPath, [exportPath, path.join(tmp, 'none.jsonl')], { encoding: 'utf8', cwd: root });
       if (missing.status !== 2) fails(`missing file: expected exit 2, got ${missing.status}`);
@@ -703,6 +720,7 @@ const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
       const r109b = spawnSync(process.execPath, [exportPath, t109b], { encoding: 'utf8', cwd: root });
       if (r109b.status !== 0) fails(`IC-109 no-timestamp exit ${r109b.status}, expected 0`);
       else if (JSON.parse(r109b.stdout).resourceSpans[0].scopeSpans[0].spans.some((s) => BigInt(s.startTimeUnixNano) < y2020)) fails('IC-109 no-timestamp transcript starts before 2020');
+      if (!/otel-export: note: .*file mtime/.test(r109b.stderr)) fails('IC-151 no-timestamp transcript: expected the file mtime note on stderr');
       // IC-146: a result without timestamp ends at the last earlier timestamp (00:00:05), not the next one (00:00:20)
       const t146 = path.join(tmp, 'ic146.jsonl');
       fs.writeFileSync(t146, [
@@ -715,6 +733,7 @@ const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
       let z146 = null;
       try { z146 = JSON.parse(r146.stdout).resourceSpans[0].scopeSpans[0].spans.find((s) => s.name === 'execute_tool Bash'); } catch { /* reported below */ }
       if (r146.status !== 0 || !z146 || z146.endTimeUnixNano !== String(BigInt(Date.parse('2026-01-01T00:00:05Z')) * 1000000n)) fails('IC-146 result without timestamp does not end at the last earlier timestamp');
+      if (!/otel-export: note: 1 tool events had no timestamp/.test(r146.stderr)) fails('IC-151 expected the synthesized-timestamp note on stderr');
       // IC-110: a failing --out write exits 3 with a one-line message and no stack trace
       const w110 = spawnSync(process.execPath, [exportPath, transcript, '--out', tmp], { encoding: 'utf8', cwd: root });
       if (w110.status !== 3) fails(`IC-110 expected exit 3, got ${w110.status}`);
