@@ -217,7 +217,7 @@ const helpGaps = (helpText, skillNames, learnHint) => {
     const escaped = name.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
     if (!new RegExp(`/orchestrator:${escaped}(?![a-z0-9-])`).test(helpText)) gaps.push(`/orchestrator:${name}`);
   }
-  const learnLine = helpText.split(/\r?\n/).find((l) => l.includes('/orchestrator:learn')) ?? '';
+  const learnLine = helpText.split(/\r?\n/).find((l) => /^\s*-\s*`\/orchestrator:learn(?![a-z0-9-])/.test(l)) ?? '';
   for (const sub of learnSubs(learnHint)) {
     if (!new RegExp(`\\b${sub}\\b`).test(learnLine)) gaps.push(`learn ${sub}`);
   }
