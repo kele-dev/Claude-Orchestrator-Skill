@@ -5,7 +5,7 @@
 // Content capture is off: no prompts, message text, tool outputs or tool inputs are written (only Agent/Task subagent_type).
 // Schema pinned to 1.37.0 because the GenAI conventions are at Development stability.
 // Trace and span IDs are deterministic: sha256 of the absolute transcript path (trace), and of path + span index (span).
-// Missing timestamps take the last earlier one (else the file mtime); a call without a result ends at the transcript's last timestamp.
+// Missing timestamps take the last earlier one (else the file mtime), noted once on stderr; a call without a result ends at the transcript's last timestamp.
 import { createHash } from 'node:crypto';
 import { statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -78,18 +78,23 @@ const rootEnd = stamps.length ? stamps[stamps.length - 1] : fileNs;
 const calls = [];
 const results = new Map();
 let last = rootStart;
+let synth = 0;
 for (const o of list) {
   const t = toNs(o.timestamp);
   if (t !== null) last = t;
   const content = Array.isArray(o.message?.content) ? o.message.content : [];
   if (o.type === 'assistant') {
     for (const b of content) {
-      if (b?.type === 'tool_use') calls.push({ block: b, start: last });
+      if (b?.type === 'tool_use') {
+        calls.push({ block: b, start: last });
+        if (t === null) synth++;
+      }
     }
   } else if (o.type === 'user') {
     for (const b of content) {
       if (b?.type === 'tool_result' && !results.has(b.tool_use_id)) {
         results.set(b.tool_use_id, { end: t ?? last, isError: b.is_error === true });
+        if (t === null) synth++;
       }
     }
   }
@@ -150,3 +155,5 @@ const text = JSON.stringify(doc, null, 2) + '\n';
 if (out) {
   try { writeFileSync(out, text); } catch (e) { fail(`cannot write output: ${out}${codeOf(e)}`, 3); }
 } else process.stdout.write(text);
+if (!stamps.length) process.stderr.write('otel-export: note: no timestamps in transcript, used the file mtime\n');
+else if (synth > 0) process.stderr.write(`otel-export: note: ${synth} tool events had no timestamp and took the nearest earlier timestamp (or the first one)\n`);
