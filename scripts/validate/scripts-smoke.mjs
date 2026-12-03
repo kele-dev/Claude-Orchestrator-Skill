@@ -604,10 +604,25 @@ const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
     const r = sel(['--files', f, '--plan']);
     if (r.status !== 0 || JSON.stringify(lines(r)) !== JSON.stringify(want)) err('scripts/eval-select.mjs', `smoke "plan ${f}": expected [${want.join(' | ')}] with exit 0, got exit ${r.status} [${lines(r).join(' | ')}]`);
   }
-  const headNone = sel(['--base', 'HEAD']);
-  if (headNone.status !== 0 || (headNone.stdout ?? '') !== '') err('scripts/eval-select.mjs', `smoke "select --base HEAD": expected exit 0 and empty output, got exit ${headNone.status}`);
-  const headPlan = sel(['--base', 'HEAD', '--plan']);
-  if (headPlan.status !== 0 || !lines(headPlan).includes('skip=true')) err('scripts/eval-select.mjs', `smoke "plan --base HEAD": expected exit 0 and skip=true, got exit ${headPlan.status}`);
+  for (const content of ['null', '{}']) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-evalsel-'));
+    try {
+      fs.mkdirSync(path.join(tmp, 'scripts'));
+      fs.mkdirSync(path.join(tmp, 'evals'));
+      fs.copyFileSync(path.join(root, 'scripts', 'eval-select.mjs'), path.join(tmp, 'scripts', 'eval-select.mjs'));
+      fs.writeFileSync(path.join(tmp, 'evals', 'touches.json'), content);
+      const r = spawnSync(process.execPath, [path.join(tmp, 'scripts', 'eval-select.mjs'), '--files', 'README.md', '--plan'], { encoding: 'utf8', cwd: tmp });
+      if (r.status !== 2 || !(r.stderr ?? '').startsWith('eval-select: evals/touches.json is empty') || (r.stdout ?? '').includes('skip=true')) err('scripts/eval-select.mjs', `smoke "touches ${content}": expected exit 2 and the empty-map error, got exit ${r.status}`);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+  if (spawnSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd: root }).status === 0) {
+    const headNone = sel(['--base', 'HEAD']);
+    if (headNone.status !== 0 || (headNone.stdout ?? '') !== '') err('scripts/eval-select.mjs', `smoke "select --base HEAD": expected exit 0 and empty output, got exit ${headNone.status}`);
+    const headPlan = sel(['--base', 'HEAD', '--plan']);
+    if (headPlan.status !== 0 || !lines(headPlan).includes('skip=true')) err('scripts/eval-select.mjs', `smoke "plan --base HEAD": expected exit 0 and skip=true, got exit ${headPlan.status}`);
+  } else console.log('note: git unavailable or not a repository, skipping eval-select --base HEAD smokes');
 }
 
 // 8i. Smoke tests: scripts/otel-export.mjs writes GenAI spans without message content (temp dir only)
