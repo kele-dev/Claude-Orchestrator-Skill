@@ -686,6 +686,18 @@ const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
       const r109b = spawnSync(process.execPath, [exportPath, t109b], { encoding: 'utf8', cwd: root });
       if (r109b.status !== 0) fails(`IC-109 no-timestamp exit ${r109b.status}, expected 0`);
       else if (JSON.parse(r109b.stdout).resourceSpans[0].scopeSpans[0].spans.some((s) => BigInt(s.startTimeUnixNano) < y2020)) fails('IC-109 no-timestamp transcript starts before 2020');
+      // IC-146: a result without timestamp ends at the last earlier timestamp (00:00:05), not the next one (00:00:20)
+      const t146 = path.join(tmp, 'ic146.jsonl');
+      fs.writeFileSync(t146, [
+        J({ type: 'assistant', timestamp: '2026-01-01T00:00:01Z', message: { id: 'z1', content: [{ type: 'tool_use', id: 'z', name: 'Bash', input: {} }] } }),
+        J({ type: 'assistant', timestamp: '2026-01-01T00:00:05Z', message: { id: 'z2', content: [{ type: 'text', text: 'x' }] } }),
+        J({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'z', content: 'x' }] } }),
+        J({ type: 'assistant', timestamp: '2026-01-01T00:00:20Z', message: { id: 'z3', content: [{ type: 'text', text: 'x' }] } }),
+      ].join('\n') + '\n');
+      const r146 = spawnSync(process.execPath, [exportPath, t146], { encoding: 'utf8', cwd: root });
+      let z146 = null;
+      try { z146 = JSON.parse(r146.stdout).resourceSpans[0].scopeSpans[0].spans.find((s) => s.name === 'execute_tool Bash'); } catch { /* reported below */ }
+      if (r146.status !== 0 || !z146 || z146.endTimeUnixNano !== String(BigInt(Date.parse('2026-01-01T00:00:05Z')) * 1000000n)) fails('IC-146 result without timestamp does not end at the last earlier timestamp');
       // IC-110: a failing --out write exits 3 with a one-line message and no stack trace
       const w110 = spawnSync(process.execPath, [exportPath, transcript, '--out', tmp], { encoding: 'utf8', cwd: root });
       if (w110.status !== 3) fails(`IC-110 expected exit 3, got ${w110.status}`);

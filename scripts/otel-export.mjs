@@ -89,7 +89,7 @@ for (const o of list) {
   } else if (o.type === 'user') {
     for (const b of content) {
       if (b?.type === 'tool_result' && !results.has(b.tool_use_id)) {
-        results.set(b.tool_use_id, { end: toNs(o.timestamp), isError: b.is_error === true });
+        results.set(b.tool_use_id, { end: t ?? last, isError: b.is_error === true });
       }
     }
   }
