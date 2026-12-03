@@ -51,7 +51,8 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
     // IC-073: a trim appends one record to <store>/trim-stats-<session>.jsonl; --stats sums it; ORCH_NO_TRIM writes nothing
     const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'orch-trimstat-home-')));
     const tcwd = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'orch-trimstat-cwd-')));
-    const homeEnv = { HOME: home, USERPROFILE: home };
+    const tstate = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-trimstat-state-'));
+    const homeEnv = { HOME: home, USERPROFILE: home, ORCH_STATE_DIR: tstate };
     const store = path.join(home, '.claude', 'orchestrator', pathKey(tcwd));
     const statsFile = path.join(store, 'trim-stats-smoke1.jsonl');
     try {
@@ -148,6 +149,7 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
       fs.rmSync(tcwd, { recursive: true, force: true });
+      fs.rmSync(tstate, { recursive: true, force: true });
     }
   }
   {
