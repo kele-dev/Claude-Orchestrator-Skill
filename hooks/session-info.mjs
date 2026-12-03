@@ -4,7 +4,7 @@
 import { closeSync, openSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeDbg, readBytes, readStdin, storeCacheFile, storeInfo, writeAtomic } from './lib.mjs';
+import { makeDbg, pruneState, readBytes, readStdin, storeCacheFile, storeInfo, writeAtomic } from './lib.mjs';
 
 const dbg = makeDbg('session-info');
 const clean = (s) => String(s).replace(/[\u0000-\u001f\u007f`]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -29,6 +29,7 @@ const STALE_DAYS = (process.env.ORCH_STALE_DAYS ?? '').trim().toLowerCase() === 
     : STALE_DAYS_DEFAULT;
 
 readStdin((raw) => {
+  pruneState();
   try {
     const out = run(JSON.parse(raw));
     if (out) process.stdout.write(out + '\n');

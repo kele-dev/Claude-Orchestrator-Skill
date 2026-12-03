@@ -1,7 +1,7 @@
 // Shared helpers for the orchestrator hooks (stdin read, debug output, env ints, bounded file reads, transcript entry filter).
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, mkdirSync, readFileSync, readSync, renameSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, mkdirSync, readdirSync, readFileSync, readSync, renameSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -49,6 +49,22 @@ export function stateDir() {
     return null;
   }
   return dir;
+}
+
+// Deletes per-session state files older than maxAgeMs (default 7 days); never throws.
+export function pruneState(maxAgeMs = 7 * 864e5) {
+  const dir = stateDir();
+  if (dir === null) return;
+  try {
+    for (const name of readdirSync(dir)) {
+      if (!/^orchestrator-(long|deny|store|read)-/.test(name)) continue;
+      try {
+        const p = join(dir, name);
+        const st = lstatSync(p);
+        if ((st.isFile() || st.isSymbolicLink()) && Date.now() - st.mtimeMs > maxAgeMs) unlinkSync(p);
+      } catch (e) { stateDbg(e); }
+    }
+  } catch (e) { stateDbg(e); }
 }
 
 // Positive integer from an env-style string, else the default.

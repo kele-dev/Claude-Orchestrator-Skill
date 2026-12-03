@@ -264,6 +264,25 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
     err('hooks/session-info.mjs', `smoke "session-info": exit ${r.status}, expected "Orchestrator store:" in stdout`);
   }
   {
+    // IC-133: SessionStart prunes per-session state files older than 7 days
+    const sdir = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-prune-'));
+    try {
+      const old = new Date(Date.now() - 8 * 864e5);
+      for (const name of ['orchestrator-long-old', 'orchestrator-read-old', 'unrelated-old']) {
+        fs.writeFileSync(path.join(sdir, name), 'x');
+        fs.utimesSync(path.join(sdir, name), old, old);
+      }
+      fs.writeFileSync(path.join(sdir, 'orchestrator-long-new'), 'x');
+      const pr = sessionInfo(root, { ORCH_STATE_DIR: sdir });
+      const has = (n) => fs.existsSync(path.join(sdir, n));
+      if (!pr || pr.status !== 0 || has('orchestrator-long-old') || has('orchestrator-read-old') || !has('orchestrator-long-new') || !has('unrelated-old')) {
+        err('hooks/session-info.mjs', 'smoke "prune state": per-session state files not pruned as expected');
+      }
+    } finally {
+      rmQuiet(sdir, { recursive: true });
+    }
+  }
+  {
     // rules injection must not depend on cat: rules.mjs prints rules.md, hooks.json falls back with a visible node warning
     const rr = runHook('rules.mjs', {});
     const rulesMd = readText(path.join(root, 'hooks/rules.md'));
