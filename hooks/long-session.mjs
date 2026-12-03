@@ -211,7 +211,7 @@ function run(input) {
   const say = (user, model) => JSON.stringify({ systemMessage: user, hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: `${user} ${model} Tell the user in their language.` } });
   if (warned > 0) {
     if (!g || level <= warned) return '';
-    writeAtomic(marker, String(level));
+    if (!writeAtomic(marker, String(level))) { dbg(new Error('marker write failed')); return ''; }
     return say(`orchestrator: this session is very long (+${Math.round(growth / 1000)}k context tokens; reminder ${level - 1} of ${levels.length - 1}). Every new message re-sends the whole conversation, so each turn costs more. A fresh session is cheaper; Claude can save your progress first so you can continue there.`, HANDOFF);
   }
 
@@ -223,7 +223,7 @@ function run(input) {
   const isLong = tokensLong || delegations >= delegLimit || (!g && size >= bytesLimit);
   if (!isLong) return '';
 
-  writeAtomic(marker, String(g ? Math.max(1, level) : levels.length));
+  if (!writeAtomic(marker, String(g ? Math.max(1, level) : levels.length))) { dbg(new Error('marker write failed')); return ''; }
   try {
     rmSync(countPath, { force: true });
   } catch (e) {
