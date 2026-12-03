@@ -555,6 +555,41 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
       const capped = ledgerLines();
       if (capped.length !== 1001 || JSON.parse(capped.at(-1)).agent_id !== 'cap-last') err('hooks/ledger.mjs', `smoke "ledger cap": expected 1001 lines ending with the new record, got ${capped.length}`);
       if (fs.existsSync(lockFile)) err('hooks/ledger.mjs', 'smoke "ledger stale lock": expected the stale lock removed and no lock left');
+      const staleLeft = () => fs.readdirSync(store).filter((n) => /^delegations\.lock\..*\.stale$/.test(n));
+      if (staleLeft().length) err('hooks/ledger.mjs', `smoke "ledger stale lock": takeover left ${staleLeft().join(', ')}`);
+
+      // IC-143 (b): a fresh lock of another writer is never removed or replaced; the record is still appended (after the ~500 ms wait)
+      fs.writeFileSync(lockFile, 'other-token');
+      const before = ledgerLines().length;
+      r = runHook('ledger.mjs', payload({ agent_type: 'orchestrator:haiku-coder', agent_id: 'fresh-lock', last_assistant_message: 'STATUS: SUCCESS' }), homeEnv);
+      if (r && (r.status !== 0 || r.stdout.trim() !== '')) err('hooks/ledger.mjs', 'smoke "ledger fresh lock": expected exit 0 and empty stdout');
+      const afterFresh = ledgerLines();
+      if (afterFresh.length !== before + 1 || JSON.parse(afterFresh.at(-1)).agent_id !== 'fresh-lock') err('hooks/ledger.mjs', 'smoke "ledger fresh lock": expected the record appended despite the held lock');
+      if (!fs.existsSync(lockFile) || fs.readFileSync(lockFile, 'utf8') !== 'other-token') err('hooks/ledger.mjs', 'smoke "ledger fresh lock": a fresh lock of another writer was removed or replaced');
+      if (staleLeft().length) err('hooks/ledger.mjs', 'smoke "ledger fresh lock": unexpected .stale file left');
+      fs.rmSync(lockFile, { force: true });
+
+      // IC-143 (c) race, probabilistic (a pass does not prove the absence of the race; a failure is real): 6 concurrent
+      // hooks against a stale lock and a ledger over 256 KB (each holder caps); all 6 records must survive, no lock or .stale left.
+      fs.writeFileSync(file, fillerLine.repeat(1500));
+      fs.writeFileSync(lockFile, '1');
+      fs.utimesSync(lockFile, old, old);
+      const ids = Array.from({ length: 6 }, (_, i) => `race-${i}`);
+      const driver = `import { spawn } from 'node:child_process';
+const [hook, env, payloads] = [${JSON.stringify(path.join(root, 'hooks', 'ledger.mjs'))}, process.env, ${JSON.stringify(ids.map((id) => JSON.stringify(payload({ agent_type: 'orchestrator:haiku-coder', agent_id: id, last_assistant_message: 'STATUS: SUCCESS' }))))}];
+await Promise.all(payloads.map((p) => new Promise((res) => {
+  const c = spawn(process.execPath, [hook], { env, cwd: ${JSON.stringify(root)}, stdio: ['pipe', 'ignore', 'ignore'] });
+  c.on('close', res);
+  c.on('error', res);
+  c.stdin.end(p);
+})));`;
+      const race = spawnSync(process.execPath, ['--input-type=module', '-e', driver], { encoding: 'utf8', timeout: 15000, env: { ...process.env, ORCH_GUARD: '', ORCH_NO_TRIM: '', CLAUDE_PROJECT_DIR: root, ORCH_STATE_DIR: os.tmpdir(), ...homeEnv } });
+      if (race.status !== 0) err('hooks/ledger.mjs', `smoke "ledger race": driver failed (${race.status}) ${String(race.stderr).trim().slice(0, 200)}`);
+      const raced = new Set(ledgerLines().map((l) => JSON.parse(l).agent_id));
+      const lost = ids.filter((id) => !raced.has(id));
+      if (lost.length) err('hooks/ledger.mjs', `smoke "ledger race": lost records ${lost.join(', ')}`);
+      if (fs.existsSync(lockFile)) err('hooks/ledger.mjs', 'smoke "ledger race": delegations.lock left');
+      if (staleLeft().length) err('hooks/ledger.mjs', 'smoke "ledger race": .stale file left');
 
       const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-ledger-empty-'));
       const none = spawnSync(process.execPath, [path.join(root, 'hooks', 'ledger.mjs'), '--stats', emptyDir], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });

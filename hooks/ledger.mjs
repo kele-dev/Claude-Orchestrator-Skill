@@ -2,7 +2,8 @@
 // SubagentStop hook: appends one line per orchestrator delegation ({ts, tier, status, agent_id}) to <store>/delegations.jsonl, capped at 1000 lines once over 256 KB.
 // Stats mode: `node ledger.mjs --stats <store>` prints one LEDGER line with the pass rate per tier.
 // Store computation: lib.cachedStoreFor (per-session cache of lib.storeFor, primed by session-info and trim-output). Fails open: any error prints nothing and exits 0; never blocks.
-import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { appendFileSync, closeSync, existsSync, fstatSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cachedStoreFor, makeDbg, readBytes, readStdin, writeAtomic } from './lib.mjs';
 
@@ -51,27 +52,81 @@ function lastAssistantText(path) {
 const LOCK_WAIT_MS = 500;
 const LOCK_STALE_MS = 5000;
 
-// Takes <store>/delegations.lock (flag 'wx'); retries for ~500 ms, removes a lock older than 5 s. Returns true when held.
-function takeLock(lock) {
+// Lock ownership: each run writes its own token (pid + random) into <store>/delegations.lock with flag 'wx'; only the
+// token's owner caps the file and removes the lock. Retries for ~LOCK_WAIT_MS. Stale takeover (lock older than
+// LOCK_STALE_MS) is rename-based: renameSync is atomic, so only one taker moves a given lock file; the taker then checks
+// the moved file is still the stale one it saw (same content AND still old). If it moved a fresh lock of another writer
+// instead, it puts that lock back (linkSync) and waits. Every retry path checks the deadline first. Returns true when held.
+function takeLock(lock, token) {
   const deadline = Date.now() + LOCK_WAIT_MS;
+  const sleep = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
   for (;;) {
+    if (Date.now() >= deadline) return false;
     try {
-      writeFileSync(lock, String(process.pid), { flag: 'wx' });
+      writeFileSync(lock, token, { flag: 'wx' });
       return true;
     } catch (e) {
       if (e?.code !== 'EEXIST') {
         dbg(e);
         return false;
       }
-      try {
-        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) {
-          unlinkSync(lock);
-          continue;
-        }
-      } catch { /* lock vanished: retry */ }
-      if (Date.now() >= deadline) return false;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     }
+    const r = tryTakeover(lock, token);
+    if (r === 'retry') continue; // deadline checked at the top of the loop
+    if (Date.now() >= deadline) return false;
+    sleep();
+  }
+}
+
+// One stale-lock takeover attempt. 'retry': try wx again at once (lock gone or stale lock removed); 'wait': sleep first.
+function tryTakeover(lock, token) {
+  let seen;
+  try {
+    seen = readFileSync(lock, 'utf8');
+    if (Date.now() - statSync(lock).mtimeMs <= LOCK_STALE_MS) return 'wait';
+  } catch (e) {
+    if (e?.code === 'ENOENT') return 'retry';
+    dbg(e);
+    return 'wait';
+  }
+  const moved = lock + '.' + token + '.stale';
+  try {
+    renameSync(lock, moved);
+  } catch (e) {
+    if (e?.code === 'ENOENT') return 'retry';
+    dbg(e);
+    return 'wait';
+  }
+  try {
+    // An empty fresh lock (writer not yet written) also matches seen === '', so the mtime check is required.
+    if (readFileSync(moved, 'utf8') === seen && Date.now() - statSync(moved).mtimeMs > LOCK_STALE_MS) {
+      unlinkSync(moved);
+      return 'retry';
+    }
+  } catch (e) {
+    dbg(e);
+    return 'wait';
+  }
+  // We moved a fresh lock of another writer: put it back (EEXIST: a third writer already holds the name).
+  try {
+    linkSync(moved, lock);
+  } catch (e) {
+    if (e?.code !== 'EEXIST') dbg(e);
+  }
+  try {
+    unlinkSync(moved);
+  } catch (e) {
+    dbg(e);
+  }
+  return 'wait';
+}
+
+// True when the lock holds this run's token (false on any error).
+function ownsLock(lock, token) {
+  try {
+    return readFileSync(lock, 'utf8') === token;
+  } catch {
+    return false;
   }
 }
 
@@ -98,14 +153,16 @@ function record(input) {
   mkdirSync(store, { recursive: true });
   const file = join(store, 'delegations.jsonl');
   const line = JSON.stringify({ ts: new Date().toISOString(), tier, status, agent_id: String(input?.agent_id ?? '') }) + '\n';
-  // Cap and append under a lock so parallel SubagentStop hooks cannot lose lines; without the lock, append only (never drop the record).
+  // Cap and append under a lock so parallel SubagentStop hooks cannot lose lines; cap only while this run still owns the
+  // lock (token check), otherwise append only (never drop the record). Release removes the lock only when we own it.
   const lock = join(store, 'delegations.lock');
-  const held = takeLock(lock);
+  const token = `${process.pid}.${randomBytes(6).toString('hex')}`;
+  const held = takeLock(lock, token);
   try {
-    if (held) capFile(file);
+    if (held && ownsLock(lock, token)) capFile(file);
     appendFileSync(file, line);
   } finally {
-    if (held) {
+    if (held && ownsLock(lock, token)) {
       try { unlinkSync(lock); } catch (e) { dbg(e); }
     }
   }
