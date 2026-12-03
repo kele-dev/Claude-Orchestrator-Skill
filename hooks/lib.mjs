@@ -1,7 +1,7 @@
 // Shared helpers for the orchestrator hooks (stdin read, debug output, env ints, bounded file reads, transcript entry filter).
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, closeSync, existsSync, fstatSync, lstatSync, openSync, mkdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, mkdirSync, readFileSync, readSync, renameSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 export const fmt = (e) => process.env.ORCH_DEBUG === '2' ? String(e?.stack ?? e) : `${e?.name ?? 'Error'}: ${String(e?.message ?? e).replace(/"[^"]*"/g, '"…"').slice(0, 200)}`;
 
 // Debug printer for one hook: only when ORCH_DEBUG is 1 or 2. Writes the redacted line to stderr (not shown in chat on exit 0)
-// and appends it to <tmpdir>/orchestrator-debug.log, which stops growing at 256 KB.
+// and appends it to <tmpdir>/orchestrator-debug.log; at 256 KB the file moves to orchestrator-debug.log.1 and a new one starts; a symlink at the log path is never written.
 export const DEBUG_LOG_MAX = 256 * 1024;
 export const makeDbg = (name) => (e) => {
   if (process.env.ORCH_DEBUG !== '1' && process.env.ORCH_DEBUG !== '2') return;
@@ -17,8 +17,13 @@ export const makeDbg = (name) => (e) => {
   process.stderr.write(line);
   try {
     const file = join(tmpdir(), 'orchestrator-debug.log');
-    const size = existsSync(file) ? statSync(file).size : 0;
-    if (size + line.length <= DEBUG_LOG_MAX) appendFileSync(file, line);
+    let st = null;
+    try { st = lstatSync(file); } catch (err) { if (err.code !== 'ENOENT') return; }
+    if (st && !st.isFile()) return;
+    const size = st ? st.size : 0;
+    if (size + line.length > DEBUG_LOG_MAX) renameSync(file, file + '.1');
+    const fd = openSync(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0), 0o600);
+    try { writeSync(fd, line); } finally { closeSync(fd); }
   } catch { /* debug logging must never fail a hook */ }
 };
 

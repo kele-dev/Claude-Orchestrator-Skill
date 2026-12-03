@@ -412,6 +412,36 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
   }
 
   {
+    // IC-120: at the 256 KB cap the debug log moves to orchestrator-debug.log.1 and a new log starts; a symlink at the log path is never written
+    const rtmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-dbgrot-'));
+    fs.writeFileSync(path.join(rtmp, 'orchestrator-debug.log'), 'x'.repeat(256 * 1024));
+    const rl = rawHook('long-session.mjs', { ORCH_DEBUG: '1', TMPDIR: rtmp, TMP: rtmp, TEMP: rtmp });
+    let rotText = null;
+    try { rotText = fs.readFileSync(path.join(rtmp, 'orchestrator-debug.log'), 'utf8'); } catch { /* reported below */ }
+    const rotSize = fs.existsSync(path.join(rtmp, 'orchestrator-debug.log.1')) ? fs.statSync(path.join(rtmp, 'orchestrator-debug.log.1')).size : -1;
+    if (rl.status !== 0 || rotText === null || rotSize !== 256 * 1024) err('hooks/lib.mjs', 'smoke "debug log rotation": expected exit 0 and orchestrator-debug.log.1 of 256 KB');
+    else if (!rotText.startsWith('orchestrator long-session:') || rotText.includes('x'.repeat(8))) err('hooks/lib.mjs', 'smoke "debug log rotation": expected a new log with the hook prefix only');
+    fs.rmSync(rtmp, { recursive: true, force: true });
+
+    const stmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-dbgsym-'));
+    try {
+      const victim = path.join(stmp, 'victim.txt');
+      const missing = path.join(stmp, 'missing.txt');
+      fs.writeFileSync(victim, 'keep');
+      fs.symlinkSync(victim, path.join(stmp, 'orchestrator-debug.log'));
+      rawHook('long-session.mjs', { ORCH_DEBUG: '1', TMPDIR: stmp, TMP: stmp, TEMP: stmp });
+      if (fs.readFileSync(victim, 'utf8') !== 'keep') err('hooks/lib.mjs', 'smoke "debug log symlink": expected the symlink target unchanged');
+      fs.rmSync(path.join(stmp, 'orchestrator-debug.log'), { force: true });
+      fs.symlinkSync(missing, path.join(stmp, 'orchestrator-debug.log'));
+      rawHook('long-session.mjs', { ORCH_DEBUG: '1', TMPDIR: stmp, TMP: stmp, TEMP: stmp });
+      if (fs.existsSync(missing)) err('hooks/lib.mjs', 'smoke "debug log dangling symlink": expected the missing target to stay absent');
+    } catch (e) {
+      if (e?.code !== 'EPERM' && e?.code !== 'EACCES') throw e;
+    }
+    fs.rmSync(stmp, { recursive: true, force: true });
+  }
+
+  {
     // IC-072: read guard denies a whole-file main-session Read of a large file once per session; repeat, small file, subagent, ranged read and kill switch pass
     const rdir = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-readguard-'));
     const sid = `smoke-read-${process.pid}-${Date.now()}`;
