@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { storeInfo } from '../hooks/lib.mjs';
 import {
   applyPatch, buildReviewPrompt, classifyCodex, classifyGemini, denyAllSettings, isSecretPath, ledgerBlocked, loadConfig,
+  workerEnv,
   parseResetTime, readLedger, resolveGeminiModel, saveProjectConfig, writeLedger,
 } from './maestro/lib.mjs';
 
@@ -63,23 +64,23 @@ function resolveBin(envName, name) {
   return { error: 'not installed' };
 }
 
-function runSync(bin, args, opts = {}) {
+function runSync(bin, args, worker, opts = {}) {
   if (bin.error) return { status: -1, stdout: '', stderr: bin.error };
   const r = spawnSync(bin.cmd, [...bin.pre, ...args], {
-    encoding: 'utf8', windowsHide: true, timeout: 30000, env: process.env, ...opts,
+    encoding: 'utf8', windowsHide: true, timeout: 30000, env: workerEnv(process.env, worker), ...opts,
   });
   return { status: r.error ? -1 : r.status, stdout: r.stdout || '', stderr: (r.stderr || '') + (r.error ? String(r.error.message) : '') };
 }
 
 // Async run with stdin text, timeout kill, and streaming of stdout/stderr into files.
-function runWorker(bin, args, { cwd, input, timeoutMs, outFile, errFile }) {
+function runWorker(bin, args, worker, { cwd, input, timeoutMs, outFile, errFile }) {
   return new Promise((resolveP) => {
     let stdout = '';
     let stderr = '';
     let timedOut = false;
     let settled = false;
     const child = spawn(bin.cmd, [...bin.pre, ...args], {
-      cwd, windowsHide: true, env: process.env, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32',
+      cwd, windowsHide: true, env: workerEnv(process.env, worker), stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32',
     });
     const done = (exitCode) => {
       if (settled) return;
@@ -176,7 +177,7 @@ function readSettingsWarnings(home) {
 }
 
 function listGeminiModels(bin) {
-  const r = runSync(bin, ['models']);
+  const r = runSync(bin, ['models'], 'gemini');
   if (r.status !== 0) return [];
   return r.stdout.split(/\r?\n/).map((l) => l.split('\t')[0].trim()).filter((id) => id.startsWith('gemini-'));
 }
@@ -213,9 +214,9 @@ function cmdSetup() {
     codex.install = 'npm install -g @openai/codex';
     codex.login = 'none';
   } else {
-    const v = runSync(cbin, ['--version']);
+    const v = runSync(cbin, ['--version'], 'codex');
     codex.version = (/\d+\.\d+\.\d+\S*/.exec(v.stdout + v.stderr) || [''])[0];
-    const l = runSync(cbin, ['login', 'status']);
+    const l = runSync(cbin, ['login', 'status'], 'codex');
     const text = l.stdout + l.stderr;
     codex.login = l.status === 0 && /chatgpt/i.test(text) ? 'ChatGPT' : l.status === 0 && /api key/i.test(text) ? 'API key' : 'none';
   }
@@ -227,7 +228,7 @@ function cmdSetup() {
     gemini.models = [];
     gemini.warnings = [];
   } else {
-    const v = runSync(abin, ['--version']);
+    const v = runSync(abin, ['--version'], 'gemini');
     gemini.version = (/\d+\.\d+\.\d+\S*/.exec(v.stdout + v.stderr) || [''])[0];
     gemini.models = listGeminiModels(abin);
     gemini.warnings = readSettingsWarnings(c.home);
@@ -375,7 +376,7 @@ async function cmdCodex(argv) {
     if (process.platform === 'win32' && c.cfg.codex.windowsSandbox) args.push('-c', `windows.sandbox="${c.cfg.codex.windowsSandbox}"`);
     args.push('-');
 
-    const r = await runWorker(bin, args, {
+    const r = await runWorker(bin, args, 'codex', {
       cwd: wt, input: prompt, timeoutMs: c.cfg.codex.timeoutMin * 60000,
       outFile: join(run.dir, 'events.jsonl'), errFile: join(run.dir, 'stderr.txt'),
     });
@@ -572,7 +573,7 @@ async function cmdGemini(argv) {
     l.gemini = b.gemini;
   });
 
-  const r = await runWorker(bin, args, {
+  const r = await runWorker(bin, args, 'gemini', {
     cwd: empty, input, timeoutMs: (gcfg.timeoutMin * 60 + 30) * 1000,
     outFile: join(run.dir, 'out.jsonl'), errFile: join(run.dir, 'stderr.txt'),
   });

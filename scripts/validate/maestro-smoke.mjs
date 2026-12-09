@@ -12,6 +12,7 @@ const val = (f) => a[a.indexOf(f) + 1];
 if (a[0] === '--version') { console.log('codex-cli 0.172.0'); process.exit(0); }
 if (a[0] === 'login') { console.log('Logged in using ChatGPT'); process.exit(0); }
 fs.appendFileSync(process.env.MOCK_MARKER, 'codex\\n');
+if (process.env.GITHUB_TOKEN) process.exit(8);
 const joined = a.join(' ');
 if (process.env.MOCK_ARGV_FILE) fs.writeFileSync(process.env.MOCK_ARGV_FILE, JSON.stringify(a));
 for (const need of ['exec', '--ephemeral', '--json', '--output-schema', 'sandbox_workspace_write.exclude_slash_tmp=true', 'sandbox_workspace_write.exclude_tmpdir_env_var=true', 'workspace-write']) {
@@ -46,6 +47,7 @@ const a = process.argv.slice(2);
 if (a[0] === '--version') { console.log('1.5.16'); process.exit(0); }
 if (a[0] === 'models') { console.log('gemini-4-neon-high\\tNeon High\\nclaude-opus-5-5-high\\tOpus\\ngemini-4-neon-medium\\tNeon Medium'); process.exit(0); }
 fs.appendFileSync(process.env.MOCK_MARKER, 'agy\\n');
+if (process.env.GITHUB_TOKEN) process.exit(8);
 for (const need of ['--print=', '--input-format', '--output-format', '--settings', '--json-schema', '--model']) {
   if (!a.includes(need)) process.exit(6);
 }
@@ -122,6 +124,15 @@ export async function run(ctx) {
     L('parseResetTime explicit', lib.parseResetTime('Usage limit reached. Try again at 2026-11-25T18:00:00Z.', now).getTime(), Date.parse('2026-11-25T18:00:00Z'));
     L('parseResetTime default', lib.parseResetTime('out of credits', now).getTime(), now.getTime() + 5 * 3600 * 1000);
 
+    {
+      const ev = { GITHUB_TOKEN: 'a', ANTHROPIC_API_KEY: 'b', AWS_SECRET_ACCESS_KEY: 'c', MY_SECRET: 'd', PATH: '/bin', HOME: '/h', LANG: 'C', MAESTRO_CODEX_BIN: 'x', MOCK_MODE: 'm', OPENAI_API_KEY: 'o', CODEX_HOME: 'ch', GEMINI_API_KEY: 'g', GOOGLE_CLOUD_PROJECT: 'gp' };
+      const keys = (w) => Object.keys(lib.workerEnv(ev, w)).sort();
+      const common = ['HOME', 'LANG', 'MAESTRO_CODEX_BIN', 'MOCK_MODE', 'PATH'];
+      L('workerEnv codex', keys('codex'), [...common, 'CODEX_HOME', 'OPENAI_API_KEY'].sort());
+      L('workerEnv gemini', keys('gemini'), [...common, 'GEMINI_API_KEY', 'GOOGLE_CLOUD_PROJECT'].sort());
+      L('workerEnv does not mutate input', ev.GITHUB_TOKEN, 'a');
+    }
+
     // ---- temp environment ----
     const home = path.join(tmp, 'home');
     const repo = path.join(tmp, 'repo');
@@ -137,7 +148,7 @@ export async function run(ctx) {
     const gitEnv = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
     const baseEnv = {
       ...process.env, ...gitEnv, HOME: home, USERPROFILE: home, MAESTRO_CODEX_BIN: codexMock, MAESTRO_AGY_BIN: agyMock,
-      MOCK_MARKER: marker, MOCK_ARGV_FILE: argvFile, MOCK_STDIN_FILE: '', MOCK_REPO: repo, MOCK_MODE: '', MOCK_FILE: '', MOCK_ASSERT_FILE: '', MOCK_ASSERT_TEXT: '', MOCK_EXPECT: '', MOCK_FORBID: '',
+      GITHUB_TOKEN: 'ghp_smoke', MOCK_MARKER: marker, MOCK_ARGV_FILE: argvFile, MOCK_STDIN_FILE: '', MOCK_REPO: repo, MOCK_MODE: '', MOCK_FILE: '', MOCK_ASSERT_FILE: '', MOCK_ASSERT_TEXT: '', MOCK_EXPECT: '', MOCK_FORBID: '',
     };
     const git = (args, cwd = repo, input) => spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, env: baseEnv, input });
     const maestro = (args, env = {}) => {
