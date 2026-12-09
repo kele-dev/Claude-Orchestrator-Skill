@@ -36,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      # Defaults live only in the on.workflow_dispatch.inputs definitions; workflow_dispatch always passes them, and this step rejects an empty value.
+      # Defaults: the input definitions above (dispatch form) and the first line of this step (a scheduled run gets no inputs); keep the two in step. Later steps read the validated values from GITHUB_ENV.
       - name: Validate inputs
         env:
           RUNS: ${{ inputs.runs }}
@@ -45,6 +45,7 @@ jobs:
           BASE: ${{ inputs.changed_since }}
           CASE_IN: ${{ inputs.case }}
         run: |
+          RUNS=${RUNS:-1}; MAX_COST=${MAX_COST:-3}; MODEL=${MODEL:-claude-opus-5-5}; CASE_IN=${CASE_IN:-*}
           case "$RUNS" in ''|*[!0-9]*|0*) echo "::error::runs must be a whole number of at least 1, got '$RUNS'"; exit 1;; esac
           [ "$RUNS" -le 10 ] 2>/dev/null || { echo "::error::runs must be at most 10, got '$RUNS'"; exit 1; }
           re='^[0-9]+(\.[0-9]+)?$'
@@ -57,6 +58,7 @@ jobs:
           [ -z "$BASE" ] || [[ $BASE =~ $re ]] || { echo "::error::changed_since must be a git ref such as main or HEAD~3, got '$BASE'"; exit 1; }
           re='^[A-Za-z0-9*?][A-Za-z0-9*?._-]{0,99}$'
           [[ $CASE_IN =~ $re ]] || { echo "::error::case must be a case name or glob such as * or delegation-*, got '$CASE_IN'"; exit 1; }
+          printf 'RUNS=%s\nMAX_COST=%s\nMODEL=%s\nCASE_IN=%s\n' "$RUNS" "$MAX_COST" "$MODEL" "$CASE_IN" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,7 +72,6 @@ jobs:
         id: select
         env:
           BASE: ${{ inputs.changed_since }}
-          CASE_IN: ${{ inputs.case }}
         run: |
           out="$GITHUB_OUTPUT"
           if [ -z "$BASE" ]; then
@@ -130,9 +131,6 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           CASE: ${{ steps.select.outputs.case }}
-          RUNS: ${{ inputs.runs }}
-          MODEL: ${{ inputs.model }}
-          MAX_COST: ${{ inputs.max_cost_usd }}
           PARTIAL: ${{ steps.select.outputs.partial }}
           SELECTED: ${{ steps.select.outputs.selected }}
         run: |
