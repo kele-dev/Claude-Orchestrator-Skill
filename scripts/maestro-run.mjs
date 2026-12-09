@@ -7,6 +7,7 @@ import {
 } from 'node:fs';
 import { join, dirname, resolve, relative, isAbsolute, delimiter, extname } from 'node:path';
 import { homedir } from 'node:os';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { storeInfo } from '../hooks/lib.mjs';
 import {
@@ -180,6 +181,8 @@ function listGeminiModels(bin) {
   return r.stdout.split(/\r?\n/).map((l) => l.split('\t')[0].trim()).filter((id) => id.startsWith('gemini-'));
 }
 
+// Short folder name: Windows git fails past MAX_PATH, and the run ID can be 63 chars (CI runner temp is longer than a local one).
+const shortRunDir = (runId) => 'w-' + createHash('sha1').update(runId).digest('hex').slice(0, 8);
 function newRun(c, worker, task) {
   const runId = `${stamp(new Date())}-${worker}-${task}`;
   const dir = join(c.store, 'maestro', 'runs', runId);
@@ -326,7 +329,7 @@ async function cmdCodex(argv) {
 
   const snap = snapshot(main);
   if (!snap.base) end('FAIL', 'could not snapshot the working tree');
-  const wt = join(c.store, 'maestro', 'wt', run.runId);
+  const wt = join(c.store, 'maestro', 'wt', shortRunDir(run.runId));
   git(main, ['worktree', 'prune']);
   mkdirSync(dirname(wt), { recursive: true });
   const add = git(main, ['worktree', 'add', '--detach', wt, snap.base]);
@@ -550,7 +553,7 @@ async function cmdGemini(argv) {
 
   const settingsFile = join(run.dir, 'settings.json');
   writeFileSync(settingsFile, JSON.stringify(denyAllSettings(), null, 2) + '\n');
-  const empty = join(c.store, 'maestro', 'empty', run.runId);
+  const empty = join(c.store, 'maestro', 'empty', shortRunDir(run.runId));
   // `empty` is removed and recreated fresh below, then removed again after the empty check.
   rmSync(empty, { recursive: true, force: true });
   mkdirSync(empty, { recursive: true });
