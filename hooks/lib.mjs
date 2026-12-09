@@ -1,6 +1,7 @@
 // Shared helpers for the orchestrator hooks (stdin read, debug output, env ints, bounded file reads, transcript entry filter).
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, closeSync, existsSync, fstatSync, lstatSync, openSync, mkdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, mkdirSync, readdirSync, readFileSync, readSync, renameSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -8,7 +9,7 @@ import { dirname, join } from 'node:path';
 export const fmt = (e) => process.env.ORCH_DEBUG === '2' ? String(e?.stack ?? e) : `${e?.name ?? 'Error'}: ${String(e?.message ?? e).replace(/"[^"]*"/g, '"…"').slice(0, 200)}`;
 
 // Debug printer for one hook: only when ORCH_DEBUG is 1 or 2. Writes the redacted line to stderr (not shown in chat on exit 0)
-// and appends it to <tmpdir>/orchestrator-debug.log, which stops growing at 256 KB.
+// and appends it to <tmpdir>/orchestrator-debug.log; at 256 KB the file moves to orchestrator-debug.log.1 and a new one starts; a symlink at the log path is never written.
 export const DEBUG_LOG_MAX = 256 * 1024;
 export const makeDbg = (name) => (e) => {
   if (process.env.ORCH_DEBUG !== '1' && process.env.ORCH_DEBUG !== '2') return;
@@ -16,8 +17,13 @@ export const makeDbg = (name) => (e) => {
   process.stderr.write(line);
   try {
     const file = join(tmpdir(), 'orchestrator-debug.log');
-    const size = existsSync(file) ? statSync(file).size : 0;
-    if (size + line.length <= DEBUG_LOG_MAX) appendFileSync(file, line);
+    let st = null;
+    try { st = lstatSync(file); } catch (err) { if (err.code !== 'ENOENT') return; }
+    if (st && !st.isFile()) return;
+    const size = st ? st.size : 0;
+    if (size + line.length > DEBUG_LOG_MAX) renameSync(file, file + '.1');
+    const fd = openSync(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0), 0o600);
+    try { writeSync(fd, line); } finally { closeSync(fd); }
   } catch { /* debug logging must never fail a hook */ }
 };
 
@@ -45,19 +51,36 @@ export function stateDir() {
   return dir;
 }
 
+// Deletes per-session state files older than maxAgeMs (default 7 days); never throws.
+export function pruneState(maxAgeMs = 7 * 864e5) {
+  const dir = stateDir();
+  if (dir === null) return;
+  try {
+    for (const name of readdirSync(dir)) {
+      if (!/^orchestrator-(long|deny|store|read)-/.test(name)) continue;
+      try {
+        const p = join(dir, name);
+        const st = lstatSync(p);
+        if ((st.isFile() || st.isSymbolicLink()) && Date.now() - st.mtimeMs > maxAgeMs) unlinkSync(p);
+      } catch (e) { stateDbg(e); }
+    }
+  } catch (e) { stateDbg(e); }
+}
+
 // Positive integer from an env-style string, else the default.
 export const posInt = (v, d) => (/^[1-9]\d*$/.test(v ?? '') ? Number(v) : d);
 
-// Atomic write: temp file (flag 'wx', so an existing file or symlink is never followed) then rename over the target; fails silently.
+// Atomic write: temp file (flag 'wx', so an existing file or symlink is never followed; the name is unique per call, so a stale temp file cannot block it) then rename over the target; fails silently.
 // Returns true when the rename succeeded, false otherwise (never throws).
 export function writeAtomic(path, data) {
-  const tmp = `${path}.${process.pid}.tmp`;
+  let tmp = null;
   try {
+    tmp = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
     writeFileSync(tmp, data, { flag: 'wx' });
     renameSync(tmp, path);
     return true;
   } catch {
-    try { unlinkSync(tmp); } catch { /* ignore */ }
+    if (tmp !== null) { try { unlinkSync(tmp); } catch { /* ignore */ } }
     return false;
   }
 }

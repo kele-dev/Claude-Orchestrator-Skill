@@ -21,7 +21,7 @@ Each case is a directory `<case>/` containing:
 1. Add the repository secret `ANTHROPIC_API_KEY`.
 - The eval job gives the agent Bash, so it can read ANTHROPIC_API_KEY: store a dedicated low-limit key as the repository secret.
 2. Go to Actions -> eval -> Run workflow, or run `gh workflow run eval.yml -f case='*'`.
-3. Results are in the `eval-results` artifact.
+3. Results are in the `eval-results` artifact. A step scans the results for the API key first; if it finds the key, the artifact is not uploaded.
 4. Case `on-sonnet-guardrails` checks the rules for a non-Opus-class main session. Its `prompt.md` pins `model: claude-sonnet-5-5`; whether that overrides `--model` is not documented, so also run it with `gh workflow run eval.yml -f case='on-sonnet-*' -f model=claude-sonnet-5-5`.
 5. Case `autopilot-budget-stop` and case `on-learned-errors` need Bash. Case `on-learned-errors` writes a lesson into the runner's `$HOME/.claude/orchestrator/<key>/`; delete it after a local run. Run `on-sonnet-prd-save` with `-f model=claude-sonnet-5-5`. `hooks/guard-review.mjs` only blocks `opus-reviewer` when the `docs/prd/*.md` file named in its prompt does not exist (smoke-tested in `scripts/validate.mjs`); it does not check order. Reviewer-after-PRD ordering is graded with `tool_order` in `on-sonnet-prd-save/graders/review-after-prd.md`.
 6. Cases added in 1.11.0: `team-parallel` (team lanes), `on-learned-errors-write` (lesson save after a verified fix; writes into `$HOME/.claude/orchestrator/<key>/` like `on-learned-errors`, delete after a local run), `delegation-startup` (per-delegation fixed token cost; `--ablation none --runs 2`), `chat-terse` (reply length; compare against a plugin copy without the terse sentence in `hooks/rules.md`), `plain-edit-ablation` (plugin value; run with `--ablation with-without`). Token rows: `node scripts/trace-tokens.mjs <result.json> --md`.
@@ -114,7 +114,7 @@ The CI step runs only when `evals/baseline.json` exists. There is no schedule tr
 
 ## Claude Code version in CI
 
-The eval workflow installs a pinned Claude Code CLI: `npm install -g @anthropic-ai/claude-code@2.1.317`. It was pinned in 1.14.0 (IC-081). No token baseline has been measured with this version yet (IC-019). The validator fails when this pin and the one in `.github/workflows/eval.yml` differ. To update: change the version in both files together, run the `eval` workflow once, and refresh `evals/baseline.json` if token counts moved.
+The eval workflow installs a pinned Claude Code CLI: `npm install -g --prefer-offline @anthropic-ai/claude-code@2.1.317`. It was pinned in 1.14.0 (IC-081). No token baseline has been measured with this version yet (IC-019). The validator fails when this pin and the one in `.github/workflows/eval.yml` differ. To update: change the version in both files together, run the `eval` workflow once, and refresh `evals/baseline.json` if token counts moved.
 
 ## Run only affected cases
 

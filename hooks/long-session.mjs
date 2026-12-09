@@ -119,31 +119,33 @@ function contextGrowth(path, size, cachePath) {
 const COLD_SCAN_BYTES = 4 * 1024 * 1024;
 
 // Counts Agent/Task delegations in new complete lines since the cached offset; returns the total count.
+// The cache { offset, count, check } is valid only while the 64 bytes before the offset are unchanged (a shrunk file, or a rewrite that reaches those bytes, invalidates it).
 // Without a valid cache, a transcript over COLD_SCAN_BYTES is counted from its last COLD_SCAN_BYTES only (the cache write below keeps later prompts incremental).
-// Fails open: on any error returns the cached count.
+// The cache is rewritten only when it was invalid or the offset or count changed. Fails open: returns 0 if the transcript cannot be opened, else the cached count on any error.
 function countDelegations(path, size, cachePath) {
   let cache = { offset: 0, count: 0 };
   let hasCache = false;
+  let next;
+  let fd;
   try {
-    const c = JSON.parse(readFileSync(cachePath, 'utf8'));
-    if (Number.isInteger(c?.offset) && Number.isInteger(c?.count) && c.offset >= 0 && c.count >= 0 && c.offset <= size) {
-      cache = c;
-      hasCache = true;
-    }
+    fd = openSync(path, 'r');
   } catch (e) {
     dbg(e);
-    // missing or invalid cache: start from zero
+    return 0;
   }
-  if (!hasCache && size > COLD_SCAN_BYTES) cache = { offset: size - COLD_SCAN_BYTES, count: 0 };
-  let next;
   try {
-    const fd = openSync(path, 'r');
-    let buf;
     try {
-      buf = readBytes(fd, cache.offset, size - cache.offset);
-    } finally {
-      closeSync(fd);
+      const c = JSON.parse(readFileSync(cachePath, 'utf8'));
+      if (Number.isInteger(c?.offset) && c.offset >= 0 && c.offset <= size && Number.isInteger(c?.count) && c.count >= 0 && typeof c.check === 'string' && checkOf(fd, c.offset) === c.check) {
+        cache = c;
+        hasCache = true;
+      }
+    } catch (e) {
+      dbg(e);
+      // missing or invalid cache: start from zero
     }
+    if (!hasCache && size > COLD_SCAN_BYTES) cache = { offset: size - COLD_SCAN_BYTES, count: 0 };
+    const buf = readBytes(fd, cache.offset, size - cache.offset);
     const lastNL = buf.lastIndexOf(0x0a);
     if (lastNL === -1) return cache.count;
     let count = cache.count;
@@ -160,16 +162,21 @@ function countDelegations(path, size, cachePath) {
       if (!Array.isArray(content)) continue;
       count += content.filter((p) => p?.type === 'tool_use' && (p.name === 'Agent' || p.name === 'Task')).length;
     }
-    next = { offset: cache.offset + lastNL + 1, count };
+    const offset = cache.offset + lastNL + 1;
+    next = { offset, count, check: checkOf(fd, offset) };
   } catch (e) {
     dbg(e);
     return cache.count;
+  } finally {
+    closeSync(fd);
   }
-  try {
-    writeAtomic(cachePath, JSON.stringify(next));
-  } catch (e) {
-    dbg(e);
-    // ignore cache write errors
+  if (!hasCache || next.offset !== cache.offset || next.count !== cache.count) {
+    try {
+      writeAtomic(cachePath, JSON.stringify(next));
+    } catch (e) {
+      dbg(e);
+      // ignore cache write errors
+    }
   }
   return next.count;
 }
@@ -211,7 +218,7 @@ function run(input) {
   const say = (user, model) => JSON.stringify({ systemMessage: user, hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: `${user} ${model} Tell the user in their language.` } });
   if (warned > 0) {
     if (!g || level <= warned) return '';
-    writeAtomic(marker, String(level));
+    if (!writeAtomic(marker, String(level))) { dbg(new Error('marker write failed')); return ''; }
     return say(`orchestrator: this session is very long (+${Math.round(growth / 1000)}k context tokens; reminder ${level - 1} of ${levels.length - 1}). Every new message re-sends the whole conversation, so each turn costs more. A fresh session is cheaper; Claude can save your progress first so you can continue there.`, HANDOFF);
   }
 
@@ -223,7 +230,7 @@ function run(input) {
   const isLong = tokensLong || delegations >= delegLimit || (!g && size >= bytesLimit);
   if (!isLong) return '';
 
-  writeAtomic(marker, String(g ? Math.max(1, level) : levels.length));
+  if (!writeAtomic(marker, String(g ? Math.max(1, level) : levels.length))) { dbg(new Error('marker write failed')); return ''; }
   try {
     rmSync(countPath, { force: true });
   } catch (e) {

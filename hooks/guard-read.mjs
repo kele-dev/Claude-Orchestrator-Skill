@@ -46,7 +46,7 @@ readStdin((raw) => {
       hookSpecificOutput: {
         hookEventName: 'PreToolUse',
         permissionDecision: 'deny',
-        permissionDecisionReason: `orchestrator: ${file} is large (${size}); a whole-file Read costs many tokens. Read only the part you need: Read with offset and limit (for example offset 1, limit 200 for the top), or Grep -n for a symbol and then Read from that line, or ask the Explore agent. If you really need the whole file, repeat the same Read and it will be allowed. Set ORCH_READ_GUARD=off to disable this guard.`,
+        permissionDecisionReason: `orchestrator: ${file} is large (${size}); a whole-file Read costs many tokens. Read only the part you need: Read with offset and limit (for example offset 1, limit 200 for the top), or Grep -n for a symbol and then Read from that line, or ask the Explore agent. If you really need the whole file, repeat the same Read and it will be allowed. Set ORCH_READ_GUARD=off to disable this guard. Explain this to the user in their language.`,
       },
     }));
   } catch (e) {

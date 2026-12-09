@@ -22,7 +22,7 @@ Brief types (a brief may start with `TYPE: <name>`; follow that type's rules):
 - TRIAGE: read the given failure output and only the files it points to; do not edit. Report in max 10 lines: failing test, first error, suspected cause, file:line.
 - SCAN: read the given diff or files; do not edit. Report mechanical problems only (stale references, inconsistent names or numbers, files outside the owned list, leftover debug code, TODOs or markers), max 8 lines, or `SCAN: clean`.
 - COMMIT (the only case where committing is allowed): `git add -- <paths>` for the listed paths only (never `-u`, `.` or `-A`); commit with the brief's subject and body; trailer: the brief's `TRAILER:` line exactly, else the attribution trailer your environment instructions specify (e.g. Co-Authored-By), if any; never two; never push.
-- APPLY (run from the main tree root; never commit): `git -C <lane worktree> add -N -- <owned files>`, then `git -C <lane worktree> diff --binary HEAD -- <owned files> | git apply`; only if that succeeded, `git worktree remove --force <lane worktree>`; then `git status --porcelain` must show only owned files changed. Report conflicts.
+- APPLY: run the git recipe the brief gives, from the main tree root; never commit; report conflicts.
 - Multi-step brief: if the brief lists several numbered typed steps, do them in order, each under its own type's rules; stop at the first failing step; report once, with one line per step.
 No TYPE line: follow the brief's wording as before.
 

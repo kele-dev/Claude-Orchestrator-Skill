@@ -134,6 +134,27 @@ if (!exists(path.join(root, 'README.md'))) {
       err('README.md', `missing /orchestrator:${d}`);
     }
   }
+  // Ringkasan (Bahasa Indonesia) must name every ORCH_ var and /orchestrator: command the English part names (set comparison)
+  for (const name of readmeParity(readme)) err('README.md', `Ringkasan misses ${name} (English README mentions it)`);
+  // in-memory smoke of readmeParity: an English-only name is reported exactly, and a missing Ringkasan heading is reported
+  const parityProbe = '# Doc\n\nORCH_FOO and /orchestrator:on\n\n## Ringkasan (Bahasa Indonesia)\n\n- /orchestrator:on\n\n## Maintainers\n';
+  const parityMissing = readmeParity(parityProbe);
+  if (JSON.stringify(parityMissing) !== JSON.stringify(['ORCH_FOO'])) err('scripts/validate.mjs', `smoke "readme parity": expected ["ORCH_FOO"], got ${JSON.stringify(parityMissing)}`);
+  const parityNoHeading = readmeParity('# Doc\n\nORCH_FOO\n');
+  if (JSON.stringify(parityNoHeading) !== JSON.stringify(['## Ringkasan (Bahasa Indonesia)'])) err('scripts/validate.mjs', `smoke "readme parity heading": expected ["## Ringkasan (Bahasa Indonesia)"], got ${JSON.stringify(parityNoHeading)}`);
+}
+
+// Pure: names (ORCH_* vars, /orchestrator:* commands) the English README part mentions but the Ringkasan part lacks.
+function readmeParity(text) {
+  const norm = text.split(/\r?\n/).join('\n');
+  const head = '## Ringkasan (Bahasa Indonesia)';
+  const start = norm.indexOf(head);
+  if (start < 0) return [head];
+  const next = norm.slice(start + head.length).search(/\n## /);
+  const end = next < 0 ? norm.length : start + head.length + next;
+  const names = (s) => new Set([...s.matchAll(/ORCH_[A-Z][A-Z0-9_]*/g), ...s.matchAll(/\/orchestrator:[a-z][a-z0-9-]*/g)].map((m) => m[0]));
+  const ringkasan = names(norm.slice(start, end));
+  return [...names(norm.slice(0, start))].filter((n) => !ringkasan.has(n));
 }
 
 // 7. Required files, headings, frontmatter flags, README version note
@@ -196,7 +217,7 @@ const helpGaps = (helpText, skillNames, learnHint) => {
     const escaped = name.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
     if (!new RegExp(`/orchestrator:${escaped}(?![a-z0-9-])`).test(helpText)) gaps.push(`/orchestrator:${name}`);
   }
-  const learnLine = helpText.split(/\r?\n/).find((l) => l.includes('/orchestrator:learn')) ?? '';
+  const learnLine = helpText.split(/\r?\n/).find((l) => /^\s*-\s*`\/orchestrator:learn(?![a-z0-9-])/.test(l)) ?? '';
   for (const sub of learnSubs(learnHint)) {
     if (!new RegExp(`\\b${sub}\\b`).test(learnLine)) gaps.push(`learn ${sub}`);
   }

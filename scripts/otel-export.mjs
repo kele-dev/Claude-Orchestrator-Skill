@@ -5,7 +5,7 @@
 // Content capture is off: no prompts, message text, tool outputs or tool inputs are written (only Agent/Task subagent_type).
 // Schema pinned to 1.37.0 because the GenAI conventions are at Development stability.
 // Trace and span IDs are deterministic: sha256 of the absolute transcript path (trace), and of path + span index (span).
-// Missing timestamps take the last earlier one (else the file mtime); a call without a result ends at the transcript's last timestamp.
+// Missing timestamps take the last earlier one (else the file mtime), noted once on stderr; a call without a result ends at the transcript's last timestamp.
 import { createHash } from 'node:crypto';
 import { statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -13,27 +13,34 @@ import { readTranscript, entries } from './transcript.mjs';
 
 const SCHEMA_URL = 'https://opentelemetry.io/schemas/1.37.0';
 
+const USAGE = 'usage: node scripts/otel-export.mjs <transcript.jsonl> [--out <file>]';
+
 function fail(msg, code = 2) {
-  process.stderr.write(msg + '\n');
+  process.stderr.write(`otel-export: ${msg}\n`);
   process.exit(code);
 }
+
+const codeOf = (e) => (e?.code ? ` (${e.code})` : '');
 
 const args = process.argv.slice(2);
 let file = null, out = null;
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
-  if (a === '--out') {
+  if (a === '--help' || a === '-h') {
+    process.stdout.write(USAGE + '\n');
+    process.exit(0);
+  } else if (a === '--out') {
     out = args[++i];
     if (out === undefined) fail('--out needs a file');
   } else if (a.startsWith('--')) fail(`unknown option ${a}`);
   else if (file === null) file = a;
   else fail(`unexpected argument ${a}`);
 }
-if (file === null) fail('usage: node scripts/otel-export.mjs <transcript.jsonl> [--out <file>]');
+if (file === null) fail(USAGE);
 
 const abs = path.resolve(file);
 let lines;
-try { lines = readTranscript(abs); } catch { fail(`cannot read transcript: ${file}`); }
+try { lines = readTranscript(abs); } catch (e) { fail(`cannot read transcript: ${file}${codeOf(e)}`); }
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const traceId = sha(abs).slice(0, 32);
@@ -61,7 +68,9 @@ for (const u of usageById.values()) {
 }
 
 const stamps = list.map((o) => toNs(o.timestamp)).filter((t) => t !== null);
-const fileNs = BigInt(Math.round(statSync(abs).mtimeMs)) * 1000000n;
+let mtimeMs;
+try { mtimeMs = statSync(abs).mtimeMs; } catch (e) { fail(`cannot stat transcript: ${file}${codeOf(e)}`); }
+const fileNs = BigInt(Math.round(mtimeMs)) * 1000000n;
 const rootStart = stamps.length ? stamps[0] : fileNs;
 const rootEnd = stamps.length ? stamps[stamps.length - 1] : fileNs;
 
@@ -69,18 +78,23 @@ const rootEnd = stamps.length ? stamps[stamps.length - 1] : fileNs;
 const calls = [];
 const results = new Map();
 let last = rootStart;
+let synth = 0;
 for (const o of list) {
   const t = toNs(o.timestamp);
   if (t !== null) last = t;
   const content = Array.isArray(o.message?.content) ? o.message.content : [];
   if (o.type === 'assistant') {
     for (const b of content) {
-      if (b?.type === 'tool_use') calls.push({ block: b, start: last });
+      if (b?.type === 'tool_use') {
+        calls.push({ block: b, start: last });
+        if (t === null) synth++;
+      }
     }
   } else if (o.type === 'user') {
     for (const b of content) {
       if (b?.type === 'tool_result' && !results.has(b.tool_use_id)) {
-        results.set(b.tool_use_id, { end: toNs(o.timestamp), isError: b.is_error === true });
+        results.set(b.tool_use_id, { end: t ?? last, isError: b.is_error === true });
+        if (t === null) synth++;
       }
     }
   }
@@ -92,7 +106,7 @@ const spans = [{
   name: 'invoke_agent orchestrator',
   kind: 1,
   startTimeUnixNano: String(rootStart),
-  endTimeUnixNano: String(rootEnd),
+  endTimeUnixNano: String(rootEnd < rootStart ? rootStart : rootEnd),
   attributes: [
     str('gen_ai.operation.name', 'invoke_agent'),
     str('gen_ai.agent.name', 'orchestrator'),
@@ -105,6 +119,7 @@ const spans = [{
 calls.forEach(({ block, start }, k) => {
   const result = results.get(block.id);
   const end = result?.end ?? null;
+  const endNs = end ?? (rootEnd > start ? rootEnd : start);
   const isAgent = block.name === 'Agent' || block.name === 'Task';
   const sub = typeof block.input?.subagent_type === 'string' && block.input.subagent_type ? block.input.subagent_type : 'agent';
   const attributes = isAgent
@@ -118,7 +133,7 @@ calls.forEach(({ block, start }, k) => {
     name: isAgent ? `invoke_agent ${sub}` : `execute_tool ${block.name ?? 'unknown'}`,
     kind: 1,
     startTimeUnixNano: String(start),
-    endTimeUnixNano: String(end ?? (rootEnd > start ? rootEnd : start)),
+    endTimeUnixNano: String(endNs < start ? start : endNs),
     attributes,
   };
   if (result) span.status = { code: result.isError ? 2 : 1 };
@@ -138,5 +153,7 @@ const doc = {
 
 const text = JSON.stringify(doc, null, 2) + '\n';
 if (out) {
-  try { writeFileSync(out, text); } catch { fail(`cannot write output: ${out}`, 3); }
+  try { writeFileSync(out, text); } catch (e) { fail(`cannot write output: ${out}${codeOf(e)}`, 3); }
 } else process.stdout.write(text);
+if (!stamps.length) process.stderr.write('otel-export: note: no timestamps in transcript, used the file mtime\n');
+else if (synth > 0) process.stderr.write(`otel-export: note: ${synth} tool events had no timestamp and took the nearest earlier timestamp (or the first one)\n`);

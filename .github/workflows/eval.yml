@@ -36,14 +36,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      # Defaults: the input definitions above (dispatch form) and the first line of this step (a scheduled run gets no inputs); keep the two in step. Later steps read the validated values from GITHUB_ENV.
       - name: Validate inputs
         env:
-          RUNS: ${{ inputs.runs || '1' }}
-          MAX_COST: ${{ inputs.max_cost_usd || '3' }}
-          MODEL: ${{ inputs.model || 'claude-opus-5-5' }}
+          RUNS: ${{ inputs.runs }}
+          MAX_COST: ${{ inputs.max_cost_usd }}
+          MODEL: ${{ inputs.model }}
           BASE: ${{ inputs.changed_since }}
-          CASE_IN: ${{ inputs.case || '*' }}
+          CASE_IN: ${{ inputs.case }}
         run: |
+          RUNS=${RUNS:-1}; MAX_COST=${MAX_COST:-3}; MODEL=${MODEL:-claude-opus-5-5}; CASE_IN=${CASE_IN:-*}
           case "$RUNS" in ''|*[!0-9]*|0*) echo "::error::runs must be a whole number of at least 1, got '$RUNS'"; exit 1;; esac
           [ "$RUNS" -le 10 ] 2>/dev/null || { echo "::error::runs must be at most 10, got '$RUNS'"; exit 1; }
           re='^[0-9]+(\.[0-9]+)?$'
@@ -56,10 +58,11 @@ jobs:
           [ -z "$BASE" ] || [[ $BASE =~ $re ]] || { echo "::error::changed_since must be a git ref such as main or HEAD~3, got '$BASE'"; exit 1; }
           re='^[A-Za-z0-9*?][A-Za-z0-9*?._-]{0,99}$'
           [[ $CASE_IN =~ $re ]] || { echo "::error::case must be a case name or glob such as * or delegation-*, got '$CASE_IN'"; exit 1; }
+          printf 'RUNS=%s\nMAX_COST=%s\nMODEL=%s\nCASE_IN=%s\n' "$RUNS" "$MAX_COST" "$MODEL" "$CASE_IN" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -69,13 +72,13 @@ jobs:
         id: select
         env:
           BASE: ${{ inputs.changed_since }}
-          CASE_IN: ${{ inputs.case || '*' }}
         run: |
           out="$GITHUB_OUTPUT"
           if [ -z "$BASE" ]; then
             printf 'case=%s\nskip=false\npartial=false\n' "$CASE_IN" >> "$out"
             exit 0
           fi
+          git fetch --quiet --no-recurse-submodules --unshallow --tags origin '+refs/heads/*:refs/remotes/origin/*' || { echo "::error::could not fetch the git history that changed_since needs"; exit 1; }
           if ! plan=$(node scripts/eval-select.mjs --base "$BASE" --plan); then
             echo "::error::could not select eval cases for git ref $BASE"
             exit 1
@@ -91,12 +94,27 @@ jobs:
           sudo apt-get update && sudo apt-get install -y bubblewrap socat
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || echo "::warning::could not relax the AppArmor user-namespace restriction; the Claude sandbox may fail"
 
+      - name: Restore npm cache
+        id: npmcache
+        if: steps.select.outputs.skip != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: npm-claude-code-${{ runner.os }}-${{ hashFiles('.github/workflows/eval.yml') }}
+
       # Pinned Claude Code CLI (no Dependabot path for a global npm install). Update: change the version here and in evals/README.md "Claude Code version in CI" together, run this workflow once, and refresh evals/baseline.json if token counts moved.
       - name: Install Claude Code
         if: steps.select.outputs.skip != 'true'
-        run: npm install -g @anthropic-ai/claude-code@2.1.317
+        run: npm install -g --prefer-offline @anthropic-ai/claude-code@2.1.317
 
-      # The eval agent runs with Bash and can read ANTHROPIC_API_KEY from its environment: use a dedicated key with a low spend limit, and keep this workflow workflow_dispatch-only.
+      - name: Save npm cache
+        if: steps.select.outputs.skip != 'true' && steps.npmcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: npm-claude-code-${{ runner.os }}-${{ hashFiles('.github/workflows/eval.yml') }}
+
+      # The eval agent runs with Bash and can read ANTHROPIC_API_KEY from its environment: use a dedicated key with a low spend limit, and keep this workflow workflow_dispatch-only. Results are scanned for the key before upload, and a hit blocks the artifact.
       - name: Check secret
         if: steps.select.outputs.skip != 'true'
         env:
@@ -113,9 +131,6 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           CASE: ${{ steps.select.outputs.case }}
-          RUNS: ${{ inputs.runs || '1' }}
-          MODEL: ${{ inputs.model || 'claude-opus-5-5' }}
-          MAX_COST: ${{ inputs.max_cost_usd || '3' }}
           PARTIAL: ${{ steps.select.outputs.partial }}
           SELECTED: ${{ steps.select.outputs.selected }}
         run: |
@@ -169,8 +184,32 @@ jobs:
             node scripts/eval-compare.mjs evals/ci-result.json evals/baseline.json --threshold 15 --strict
           fi
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Scan results for API keys
+        id: keyscan
         if: always()
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          shopt -s nullglob
+          t=(evals/ci-result*.json)
+          if [ -d evals/results ]; then t+=(evals/results); fi
+          [ "${#t[@]}" -gt 0 ] || exit 0
+          rc=0; hits=$(grep -RlE -e 'sk-ant-[A-Za-z0-9_-]{20,}' -- "${t[@]}") || rc=$?
+          [ "$rc" -le 1 ] || { echo "::error::API key scan failed (grep exit $rc); the artifact is not uploaded"; exit 1; }
+          if [ -n "$ANTHROPIC_API_KEY" ]; then
+            rc=0; more=$(grep -RlF -f <(printf '%s\n' "$ANTHROPIC_API_KEY") -- "${t[@]}") || rc=$?
+            [ "$rc" -le 1 ] || { echo "::error::API key scan failed (grep exit $rc); the artifact is not uploaded"; exit 1; }
+            hits=$(printf '%s\n%s\n' "$hits" "$more")
+          fi
+          hits=$(printf '%s\n' "$hits" | grep -v '^$' | sort -u || true)
+          if [ -n "$hits" ]; then
+            echo "::error::An API key was found in the eval results; the artifact is not uploaded. Files:"
+            printf '%s\n' "$hits"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.keyscan.outcome == 'success'
         with:
           name: eval-results
           path: |
