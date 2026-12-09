@@ -37,7 +37,7 @@ Maestro is `orchestrator:on` with two workers. Every `orchestrator:on` rule appl
 - Any other status: act per the table in `workers.md`.
 
 ## 5. Review
-- `gemini --task <slug> --prompt <file> --profile review --diff HEAD`. The prompt file holds the review instructions; write it with Write into the briefs folder (`<store>/maestro/briefs/`). Read only the findings and the lines they point to, decide each.
+- `gemini --task <slug> --prompt <file> --profile review --diff HEAD`. The prompt file holds the review instructions; write it with Write into the briefs folder (`<store>/maestro/briefs/`). Read only the findings and the lines they point to, decide each. When files plus diff are too big, the runner falls back to the diff alone (`reduced: diff-only` in the summary; dropped files are in `skipped`).
 - Decision 6 for `opus-reviewer` (non-Opus main session): a Gemini PASS with no high finding replaces the final-diff pass. `opus-reviewer` still reviews the final diff when any of these holds: Gemini did not PASS (fails, quota, denied, timeout), Gemini found a high issue, the work has more than 5 tasks, or it touches schema, auth or security.
 
 ## 6. Report

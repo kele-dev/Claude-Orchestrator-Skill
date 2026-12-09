@@ -550,9 +550,20 @@ async function cmdGemini(argv) {
   try {
     built = buildReviewPrompt({ instructions: readFileSync(a.prompt, 'utf8'), files: fileBlocks, diff, maxKB: gcfg.maxPromptKB });
   } catch (e) {
-    end('FAIL', e.message);
+    if (e.message === 'prompt too large' && diff !== '' && fileBlocks.length > 0) {
+      // Fall back to the diff alone; the dropped files (named and untracked) are listed as skipped.
+      try {
+        built = buildReviewPrompt({ instructions: readFileSync(a.prompt, 'utf8'), files: [], diff, maxKB: gcfg.maxPromptKB });
+        sum.reduced = 'diff-only';
+        for (const fb of fileBlocks) extraSkipped.push(fb.path);
+      } catch (e2) {
+        end('FAIL', e2.message);
+      }
+    } else {
+      end('FAIL', e.message);
+    }
   }
-  sum.skipped = [...built.skipped, ...extraSkipped];
+  sum.skipped = [...new Set([...built.skipped, ...extraSkipped])];
   writeFileSync(join(run.dir, 'prompt.txt'), built.prompt);
 
   const settingsFile = join(run.dir, 'settings.json');

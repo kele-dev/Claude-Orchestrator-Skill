@@ -309,6 +309,33 @@ export async function run(ctx) {
     R('agy untracked secret text absent', unSeen.includes('authToken'), false);
     resetRepo();
 
+    // ---- gemini oversize review falls back to diff-only ----
+    resetRepo();
+    {
+      const redSeen = path.join(tmp, 'agy-red.txt');
+      fs.rmSync(redSeen, { force: true });
+      fs.writeFileSync(path.join(repo, 'f1.txt'), 'p'.repeat(250 * 1024));
+      fs.writeFileSync(path.join(repo, 'f2.txt'), 'q'.repeat(250 * 1024));
+      wr('a.txt', A0 + 'diff-visible\n');
+      const rd1 = maestro(['gemini', '--task', 'reduced', '--prompt', promptFile, '--files', 'f1.txt', '--diff', 'HEAD'], { MOCK_MODE: 'pass', MOCK_STDIN_FILE: redSeen });
+      R('agy reduced status', rd1.json?.status, 'PASS');
+      R('agy reduced flag', rd1.json?.reduced, 'diff-only');
+      R('agy reduced skipped files', [...(rd1.json?.skipped ?? [])].sort(), ['f1.txt', 'f2.txt']);
+      const seenR = fs.existsSync(redSeen) ? fs.readFileSync(redSeen, 'utf8') : '';
+      R('agy reduced prompt has diff', seenR.includes('diff-visible'), true);
+      R('agy reduced prompt has no file body', /=== FILE:|ppppp|qqqqq/.test(seenR), false);
+      R('agy reduced prompt.txt has no file body', /=== FILE:|ppppp|qqqqq/.test(fs.readFileSync(path.join(rd1.json?.log ?? '', 'prompt.txt'), 'utf8')), false);
+      // paired: the diff alone is over the cap
+      resetRepo();
+      wr('a.txt', A0 + 'z'.repeat(410 * 1024) + '\n');
+      fs.writeFileSync(path.join(repo, 'f3.txt'), 'small\n');
+      const rd2 = maestro(['gemini', '--task', 'diffbig', '--prompt', promptFile, '--files', 'f3.txt', '--diff', 'HEAD'], { MOCK_MODE: 'pass' });
+      R('agy diff over cap status', rd2.json?.status, 'FAIL');
+      R('agy diff over cap error', rd2.json?.error, 'prompt too large');
+      R('agy diff over cap not reduced', rd2.json?.reduced, undefined);
+      resetRepo();
+    }
+
     // ---- gemini secret filter: diff.noprefix, modified .env, rename away from .env ----
     resetRepo();
     git(['config', 'diff.noprefix', 'true']);

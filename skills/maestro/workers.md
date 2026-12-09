@@ -32,6 +32,7 @@ Gemini never writes files and never gets tools. It receives content on stdin onl
 |---|---|---|
 | PASS | codex, gemini | Codex: review `git diff` of the task files, run the project check. Gemini: read the findings and decide each. |
 | FAIL | codex, gemini | One retry with a fixed brief; then the `orchestrator:on` ladder (`haiku-coder`, then `sonnet-dev`) with the failed summary in the brief. |
+| FAIL `prompt too large` | gemini | Not retried at the same size. Split the review into several runs (fewer files or a narrower `--diff` path) before the `orchestrator:on` ladder. |
 | VIOLATION | codex, gemini | Same as FAIL. Files changed outside `--files` or the tree changed during the run; the working tree is left as it was. |
 | QUOTA | codex, gemini | No retry on that worker. Codex tasks go to the ladder; Gemini tasks go to `Explore` (haiku). One line to the user. |
 | DENIED | gemini | Retry once with "you have no tools; answer from the content below"; then `Explore`. |
