@@ -93,10 +93,25 @@ jobs:
           sudo apt-get update && sudo apt-get install -y bubblewrap socat
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || echo "::warning::could not relax the AppArmor user-namespace restriction; the Claude sandbox may fail"
 
+      - name: Restore npm cache
+        id: npmcache
+        if: steps.select.outputs.skip != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: npm-claude-code-${{ runner.os }}-${{ hashFiles('.github/workflows/eval.yml') }}
+
       # Pinned Claude Code CLI (no Dependabot path for a global npm install). Update: change the version here and in evals/README.md "Claude Code version in CI" together, run this workflow once, and refresh evals/baseline.json if token counts moved.
       - name: Install Claude Code
         if: steps.select.outputs.skip != 'true'
-        run: npm install -g @anthropic-ai/claude-code@2.1.317
+        run: npm install -g --prefer-offline @anthropic-ai/claude-code@2.1.317
+
+      - name: Save npm cache
+        if: steps.select.outputs.skip != 'true' && steps.npmcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: npm-claude-code-${{ runner.os }}-${{ hashFiles('.github/workflows/eval.yml') }}
 
       # The eval agent runs with Bash and can read ANTHROPIC_API_KEY from its environment: use a dedicated key with a low spend limit, and keep this workflow workflow_dispatch-only.
       - name: Check secret
