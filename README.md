@@ -94,7 +94,7 @@ Opt-in mode for one task at a time: Codex CLI writes the code in a temporary git
 
 - Requirements: Codex CLI logged in with your ChatGPT account, Antigravity CLI logged in with your Google AI Pro account, Node 18+, and Git.
 - Run `/orchestrator:maestro setup` first to check both CLIs, then `/orchestrator:maestro on` in each project where you want it.
-- Privacy: Code is sent to OpenAI (Codex) and Google (Gemini through Antigravity CLI). Codex sees every tracked file, including tracked secrets. Secret-path skipping applies to Gemini only. Both CLIs use your own subscription login; no API keys.
+- Privacy: Code is sent to OpenAI (Codex) and Google (Gemini through Antigravity CLI). Tracked files with secret-style names are removed from Codex's working copy unless named in `--files`; this only prevents accidental reading and is not a boundary: the files stay in git history (`git show <commit>:.env` works in the worktree) and the main checkout is readable on disk, so keep real secrets out of git. Gemini skips secret paths in its prompt. Both CLIs use your own subscription login; no API keys.
 - Turn it off with `/orchestrator:maestro off`.
 
 ## Plugin contents

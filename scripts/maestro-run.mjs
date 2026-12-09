@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { storeInfo } from '../hooks/lib.mjs';
 import {
   applyPatch, buildReviewPrompt, classifyCodex, classifyGemini, denyAllSettings, isSecretPath, ledgerBlocked, loadConfig,
+  workerEnv,
   parseResetTime, readLedger, resolveGeminiModel, saveProjectConfig, writeLedger,
 } from './maestro/lib.mjs';
 
@@ -63,23 +64,23 @@ function resolveBin(envName, name) {
   return { error: 'not installed' };
 }
 
-function runSync(bin, args, opts = {}) {
+function runSync(bin, args, worker, opts = {}) {
   if (bin.error) return { status: -1, stdout: '', stderr: bin.error };
   const r = spawnSync(bin.cmd, [...bin.pre, ...args], {
-    encoding: 'utf8', windowsHide: true, timeout: 30000, env: process.env, ...opts,
+    encoding: 'utf8', windowsHide: true, timeout: 30000, env: workerEnv(process.env, worker), ...opts,
   });
   return { status: r.error ? -1 : r.status, stdout: r.stdout || '', stderr: (r.stderr || '') + (r.error ? String(r.error.message) : '') };
 }
 
 // Async run with stdin text, timeout kill, and streaming of stdout/stderr into files.
-function runWorker(bin, args, { cwd, input, timeoutMs, outFile, errFile }) {
+function runWorker(bin, args, worker, { cwd, input, timeoutMs, outFile, errFile }) {
   return new Promise((resolveP) => {
     let stdout = '';
     let stderr = '';
     let timedOut = false;
     let settled = false;
     const child = spawn(bin.cmd, [...bin.pre, ...args], {
-      cwd, windowsHide: true, env: process.env, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32',
+      cwd, windowsHide: true, env: workerEnv(process.env, worker), stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32',
     });
     const done = (exitCode) => {
       if (settled) return;
@@ -176,7 +177,7 @@ function readSettingsWarnings(home) {
 }
 
 function listGeminiModels(bin) {
-  const r = runSync(bin, ['models']);
+  const r = runSync(bin, ['models'], 'gemini');
   if (r.status !== 0) return [];
   return r.stdout.split(/\r?\n/).map((l) => l.split('\t')[0].trim()).filter((id) => id.startsWith('gemini-'));
 }
@@ -213,9 +214,9 @@ function cmdSetup() {
     codex.install = 'npm install -g @openai/codex';
     codex.login = 'none';
   } else {
-    const v = runSync(cbin, ['--version']);
+    const v = runSync(cbin, ['--version'], 'codex');
     codex.version = (/\d+\.\d+\.\d+\S*/.exec(v.stdout + v.stderr) || [''])[0];
-    const l = runSync(cbin, ['login', 'status']);
+    const l = runSync(cbin, ['login', 'status'], 'codex');
     const text = l.stdout + l.stderr;
     codex.login = l.status === 0 && /chatgpt/i.test(text) ? 'ChatGPT' : l.status === 0 && /api key/i.test(text) ? 'API key' : 'none';
   }
@@ -227,7 +228,7 @@ function cmdSetup() {
     gemini.models = [];
     gemini.warnings = [];
   } else {
-    const v = runSync(abin, ['--version']);
+    const v = runSync(abin, ['--version'], 'gemini');
     gemini.version = (/\d+\.\d+\.\d+\S*/.exec(v.stdout + v.stderr) || [''])[0];
     gemini.models = listGeminiModels(abin);
     gemini.warnings = readSettingsWarnings(c.home);
@@ -252,7 +253,21 @@ function cmdStatus() {
       try { runs.push(JSON.parse(readFileSync(join(runsDir, n, 'summary.json'), 'utf8'))); } catch { /* no summary */ }
     }
   }
-  emit({ cmd: 'status', enabled: c.cfg.enabled, store: c.store, ledger: readLedger(c.home), config: c.cfg, runs });
+  // Token totals over every run summary (not only the last 5).
+  const totals = { codex: { runs: 0, input: 0, output: 0 }, gemini: { runs: 0, input: 0, output: 0 }, since: '' };
+  if (existsSync(runsDir)) {
+    for (const n of readdirSync(runsDir).sort()) {
+      let sm;
+      try { sm = JSON.parse(readFileSync(join(runsDir, n, 'summary.json'), 'utf8')); } catch { continue; }
+      const t = totals[sm && sm.cmd];
+      if (!t || typeof t !== 'object') continue;
+      t.runs += 1;
+      t.input += Number(sm.tokens?.input) || 0;
+      t.output += Number(sm.tokens?.output) || 0;
+      if (!totals.since) totals.since = n;
+    }
+  }
+  emit({ cmd: 'status', enabled: c.cfg.enabled, store: c.store, ledger: readLedger(c.home), config: c.cfg, runs, totals });
 }
 
 // ---------- codex ----------
@@ -310,7 +325,7 @@ async function cmdCodex(argv) {
 
   const c = ctx();
   const t0 = Date.now();
-  const base0 = { cmd: 'codex', runId: '', status: '', files: [], extraFiles: [], selfReport: {}, tokens: { input: 0, output: 0 }, seconds: 0, error: '', log: '' };
+  const base0 = { cmd: 'codex', runId: '', status: '', files: [], extraFiles: [], selfReport: {}, hidden: [], hideFailed: [], tokens: { input: 0, output: 0 }, seconds: 0, error: '', log: '' };
   if (!c.cfg.enabled) emit({ ...base0, status: 'DISABLED', error: 'maestro is not enabled for this project' });
   const lb = ledgerBlocked(readLedger(c.home), 'codex', new Date(), 0);
   if (lb.blocked) emit({ ...base0, status: 'QUOTA', error: lb.reason });
@@ -345,6 +360,16 @@ async function cmdCodex(argv) {
   };
 
   try {
+    // Tracked files with secret-style names are removed from the worktree (not the main tree) unless named in --files.
+    const named = new Set(files.map(cmpKey));
+    const hidden = [];
+    const hideFailed = [];
+    for (const p of git(wt, ['ls-files', '-z']).out.split('\0').filter(Boolean)) {
+      if (!isSecretPath(p) || named.has(cmpKey(normPath(p)))) continue;
+      try { rmSync(join(wt, p), { force: true }); hidden.push(p); } catch { hideFailed.push(p); }
+    }
+    sum.hidden = hidden;
+    sum.hideFailed = hideFailed;
     const bin = resolveBin('MAESTRO_CODEX_BIN', 'codex');
     if (bin.error) end('FAIL', `codex: ${bin.error}`);
     const prof = c.cfg.profiles[profile] || {};
@@ -375,10 +400,15 @@ async function cmdCodex(argv) {
     if (process.platform === 'win32' && c.cfg.codex.windowsSandbox) args.push('-c', `windows.sandbox="${c.cfg.codex.windowsSandbox}"`);
     args.push('-');
 
-    const r = await runWorker(bin, args, {
+    const r = await runWorker(bin, args, 'codex', {
       cwd: wt, input: prompt, timeoutMs: c.cfg.codex.timeoutMin * 60000,
       outFile: join(run.dir, 'events.jsonl'), errFile: join(run.dir, 'stderr.txt'),
     });
+    // Put the hidden files back from the snapshot commit (worktree only; a worker `git add -A` cannot break it) so they never count as changes or enter the patch.
+    if (hidden.length) {
+      const rs = git(wt, ['--literal-pathspecs', 'checkout', snap.base, '--pathspec-from-file=-', '--pathspec-file-nul'], { input: hidden.join('\0') + '\0' });
+      if (rs.status !== 0) end('FAIL', `could not restore hidden files: ${rs.err.trim()}`);
+    }
     let selfReport = {};
     try { selfReport = JSON.parse(readFileSync(resultFile, 'utf8')); } catch { /* none */ }
     sum.selfReport = selfReport;
@@ -489,6 +519,7 @@ async function cmdGemini(argv) {
 
   // Inputs.
   const fileBlocks = [];
+  const extraSkipped = [];
   const have = new Set();
   const addFile = (display, abs, text) => {
     if (have.has(display)) return;
@@ -504,12 +535,13 @@ async function cmdGemini(argv) {
     if (!statSync(real).isFile()) end('FAIL', `not a file: ${f}`);
     const display = rel.replace(/\\/g, '/');
     if (git(main, ['check-ignore', '-q', '--', display]).status === 0) end('FAIL', `file is git-ignored: ${f}`);
+    if (isSecretPath(display)) { extraSkipped.push(display); continue; }
+    if (statSync(real).size > gcfg.maxPromptKB * 1024) end('FAIL', `prompt too large: ${f}`);
     const buf = readFileSync(real);
     if (looksBinary(buf)) end('FAIL', `binary file: ${f}`);
     addFile(display, real, buf.toString('utf8'));
   }
   let diff = '';
-  const extraSkipped = [];
   if (a.diff !== undefined) {
     // --name-status (not --name-only) so a rename lists both the old and the new name.
     const names = git(main, ['diff', '--name-status', '-z', '-M', a.diff, '--']);
@@ -535,6 +567,7 @@ async function cmdGemini(argv) {
       const abs = join(main, f);
       try {
         if (lstatSync(abs).isSymbolicLink() || !statSync(abs).isFile()) continue;
+        if (isSecretPath(f) || statSync(abs).size > gcfg.maxPromptKB * 1024) { extraSkipped.push(f); continue; }
         const buf = readFileSync(abs);
         if (looksBinary(buf)) { extraSkipped.push(f); continue; }
         addFile(f, abs, buf.toString('utf8'));
@@ -546,9 +579,20 @@ async function cmdGemini(argv) {
   try {
     built = buildReviewPrompt({ instructions: readFileSync(a.prompt, 'utf8'), files: fileBlocks, diff, maxKB: gcfg.maxPromptKB });
   } catch (e) {
-    end('FAIL', e.message);
+    if (e.message === 'prompt too large' && diff !== '' && fileBlocks.length > 0) {
+      // Fall back to the diff alone; the dropped files (named and untracked) are listed as skipped.
+      try {
+        built = buildReviewPrompt({ instructions: readFileSync(a.prompt, 'utf8'), files: [], diff, maxKB: gcfg.maxPromptKB });
+        sum.reduced = 'diff-only';
+        for (const fb of fileBlocks) extraSkipped.push(fb.path);
+      } catch (e2) {
+        end('FAIL', e2.message);
+      }
+    } else {
+      end('FAIL', e.message);
+    }
   }
-  sum.skipped = [...built.skipped, ...extraSkipped];
+  sum.skipped = [...new Set([...built.skipped, ...extraSkipped])];
   writeFileSync(join(run.dir, 'prompt.txt'), built.prompt);
 
   const settingsFile = join(run.dir, 'settings.json');
@@ -572,7 +616,7 @@ async function cmdGemini(argv) {
     l.gemini = b.gemini;
   });
 
-  const r = await runWorker(bin, args, {
+  const r = await runWorker(bin, args, 'gemini', {
     cwd: empty, input, timeoutMs: (gcfg.timeoutMin * 60 + 30) * 1000,
     outFile: join(run.dir, 'out.jsonl'), errFile: join(run.dir, 'stderr.txt'),
   });

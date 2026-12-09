@@ -307,6 +307,27 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
   r = sessionInfo(root, { ORCH_READ_GUARD: 'on' });
   if (r && (!r.stdout.includes('Guards: active (hooks run on Node ') || r.stdout.includes('read guard off'))) err('hooks/session-info.mjs', 'smoke "session-info both guards on": expected the unchanged "Guards: active (hooks run on Node" line');
 
+  // IC-248: session-info reuses the per-session store cache only for the same cwd (paired: other cwd computes the real store)
+  {
+    const cSid = 'ic248-' + process.pid;
+    const cState = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-ic248-state-'));
+    const cHome = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-ic248-home-'));
+    const cOther = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-ic248-cwd-'));
+    try {
+      const fakeStore = path.join(cState, 'fake-store');
+      const cEnv = { ORCH_STATE_DIR: cState, HOME: cHome, USERPROFILE: cHome, ORCH_STALE_DAYS: '' };
+      fs.writeFileSync(path.join(cState, `orchestrator-store-${cSid}.json`), JSON.stringify({ cwd: root, store: fakeStore, main: root }));
+      const hit = runHook('session-info.mjs', { hook_event_name: 'SessionStart', source: 'startup', cwd: root, session_id: cSid }, cEnv);
+      if (hit && !hit.stdout.includes('Orchestrator store: ' + fakeStore)) err('hooks/session-info.mjs', 'smoke "session-info store cache": expected the cached store for the same cwd');
+      const miss = runHook('session-info.mjs', { hook_event_name: 'SessionStart', source: 'startup', cwd: cOther, session_id: cSid }, cEnv);
+      if (miss && (miss.stdout.includes(fakeStore) || !miss.stdout.includes('Orchestrator store: '))) err('hooks/session-info.mjs', 'smoke "session-info store cache other cwd": expected the computed store, not the cached one, for a different cwd');
+    } finally {
+      fs.rmSync(cState, { recursive: true, force: true });
+      fs.rmSync(cHome, { recursive: true, force: true });
+      fs.rmSync(cOther, { recursive: true, force: true });
+    }
+  }
+
   // session-info stale checkpoints (fake HOME and cwd in temp dirs)
   const sh = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-st-'));
   const scwd = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-cwd-'));

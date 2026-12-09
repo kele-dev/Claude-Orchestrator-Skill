@@ -12,6 +12,7 @@ const val = (f) => a[a.indexOf(f) + 1];
 if (a[0] === '--version') { console.log('codex-cli 0.172.0'); process.exit(0); }
 if (a[0] === 'login') { console.log('Logged in using ChatGPT'); process.exit(0); }
 fs.appendFileSync(process.env.MOCK_MARKER, 'codex\\n');
+if (process.env.GITHUB_TOKEN) process.exit(8);
 const joined = a.join(' ');
 if (process.env.MOCK_ARGV_FILE) fs.writeFileSync(process.env.MOCK_ARGV_FILE, JSON.stringify(a));
 for (const need of ['exec', '--ephemeral', '--json', '--output-schema', 'sandbox_workspace_write.exclude_slash_tmp=true', 'sandbox_workspace_write.exclude_tmpdir_env_var=true', 'workspace-write']) {
@@ -31,6 +32,7 @@ process.stdin.on('end', () => {
     const t = fs.readFileSync(path.join(dir, process.env.MOCK_ASSERT_FILE), 'utf8');
     if (!t.includes(process.env.MOCK_ASSERT_TEXT)) process.exit(3);
   }
+  if (process.env.MOCK_PROBE) fs.writeFileSync(process.env.MOCK_PROBE, fs.existsSync(path.join(dir, '.env')) ? 'present' : 'absent');
   const f = process.env.MOCK_FILE;
   fs.appendFileSync(path.join(dir, f), 'changed by codex\\n');
   if (mode === 'extra') fs.writeFileSync(path.join(dir, 'extra.txt'), 'extra\\n');
@@ -46,6 +48,7 @@ const a = process.argv.slice(2);
 if (a[0] === '--version') { console.log('1.5.16'); process.exit(0); }
 if (a[0] === 'models') { console.log('gemini-4-neon-high\\tNeon High\\nclaude-opus-5-5-high\\tOpus\\ngemini-4-neon-medium\\tNeon Medium'); process.exit(0); }
 fs.appendFileSync(process.env.MOCK_MARKER, 'agy\\n');
+if (process.env.GITHUB_TOKEN) process.exit(8);
 for (const need of ['--print=', '--input-format', '--output-format', '--settings', '--json-schema', '--model']) {
   if (!a.includes(need)) process.exit(6);
 }
@@ -122,6 +125,15 @@ export async function run(ctx) {
     L('parseResetTime explicit', lib.parseResetTime('Usage limit reached. Try again at 2026-11-25T18:00:00Z.', now).getTime(), Date.parse('2026-11-25T18:00:00Z'));
     L('parseResetTime default', lib.parseResetTime('out of credits', now).getTime(), now.getTime() + 5 * 3600 * 1000);
 
+    {
+      const ev = { GITHUB_TOKEN: 'a', ANTHROPIC_API_KEY: 'b', AWS_SECRET_ACCESS_KEY: 'c', MY_SECRET: 'd', PATH: '/bin', HOME: '/h', LANG: 'C', MAESTRO_CODEX_BIN: 'x', MOCK_MODE: 'm', OPENAI_API_KEY: 'o', CODEX_HOME: 'ch', GEMINI_API_KEY: 'g', GOOGLE_CLOUD_PROJECT: 'gp' };
+      const keys = (w) => Object.keys(lib.workerEnv(ev, w)).sort();
+      const common = ['HOME', 'LANG', 'MAESTRO_CODEX_BIN', 'MOCK_MODE', 'PATH'];
+      L('workerEnv codex', keys('codex'), [...common, 'CODEX_HOME', 'OPENAI_API_KEY'].sort());
+      L('workerEnv gemini', keys('gemini'), [...common, 'GEMINI_API_KEY', 'GOOGLE_CLOUD_PROJECT'].sort());
+      L('workerEnv does not mutate input', ev.GITHUB_TOKEN, 'a');
+    }
+
     // ---- temp environment ----
     const home = path.join(tmp, 'home');
     const repo = path.join(tmp, 'repo');
@@ -137,7 +149,7 @@ export async function run(ctx) {
     const gitEnv = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
     const baseEnv = {
       ...process.env, ...gitEnv, HOME: home, USERPROFILE: home, MAESTRO_CODEX_BIN: codexMock, MAESTRO_AGY_BIN: agyMock,
-      MOCK_MARKER: marker, MOCK_ARGV_FILE: argvFile, MOCK_STDIN_FILE: '', MOCK_REPO: repo, MOCK_MODE: '', MOCK_FILE: '', MOCK_ASSERT_FILE: '', MOCK_ASSERT_TEXT: '', MOCK_EXPECT: '', MOCK_FORBID: '',
+      GITHUB_TOKEN: 'ghp_smoke', MOCK_MARKER: marker, MOCK_ARGV_FILE: argvFile, MOCK_STDIN_FILE: '', MOCK_REPO: repo, MOCK_PROBE: '', MOCK_MODE: '', MOCK_FILE: '', MOCK_ASSERT_FILE: '', MOCK_ASSERT_TEXT: '', MOCK_EXPECT: '', MOCK_FORBID: '',
     };
     const git = (args, cwd = repo, input) => spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, env: baseEnv, input });
     const maestro = (args, env = {}) => {
@@ -213,6 +225,29 @@ export async function run(ctx) {
     R('codex sequential a.txt kept', rd('a.txt'), A0 + 'changed by codex\n');
     R('codex sequential index unchanged', index(), idx0);
 
+    // ---- tracked secret files are hidden from the codex worktree unless named ----
+    resetRepo();
+    {
+      const probe = path.join(tmp, 'probe.txt');
+      const readProbe = () => (fs.existsSync(probe) ? fs.readFileSync(probe, 'utf8') : 'none');
+      fs.rmSync(probe, { force: true });
+      const h1 = codex('hide', 'a.txt', { MOCK_MODE: 'pass', MOCK_FILE: 'a.txt', MOCK_PROBE: probe });
+      R('codex hide status', h1.json?.status, 'PASS');
+      R('codex hide absent during run', readProbe(), 'absent');
+      R('codex hide recorded', h1.json?.hidden, ['.env']);
+      R('codex hide files', h1.json?.files, ['a.txt']);
+      R('codex hide main .env intact', rd('.env'), 'SECRET_TOKEN=abc123\n');
+      const hp = fs.readFileSync(path.join(h1.json?.log ?? '', 'patch.diff'), 'utf8');
+      R('codex hide not in patch', /\.env|SECRET_TOKEN/.test(hp), false);
+      resetRepo();
+      fs.rmSync(probe, { force: true });
+      const h2 = codex('named', 'a.txt,.env', { MOCK_MODE: 'pass', MOCK_FILE: 'a.txt', MOCK_PROBE: probe });
+      R('codex named secret status', h2.json?.status, 'PASS');
+      R('codex named secret present during run', readProbe(), 'present');
+      R('codex named secret not hidden', h2.json?.hidden, []);
+      resetRepo();
+    }
+
     // ---- dirty start ----
     resetRepo();
     wr('a.txt', A0 + 'dirty\n');
@@ -268,6 +303,82 @@ export async function run(ctx) {
     R('agy denied status', g2.json?.status, 'DENIED');
     try { led = JSON.parse(fs.readFileSync(ledgerFile, 'utf8')); } catch { led = null; }
     R('agy runs counted', led?.gemini?.runs, 2);
+
+    // ---- gemini named files: secret check and size cap run before reading ----
+    resetRepo();
+    fs.writeFileSync(path.join(repo, '.env'), Buffer.from([83, 69, 0, 1, 2, 0, 255]));
+    const nb = maestro(['gemini', '--task', 'binenv', '--prompt', promptFile, '--files', 'a.txt,.env'], { MOCK_MODE: 'pass' });
+    R('agy binary .env status', nb.json?.status, 'PASS');
+    R('agy binary .env skipped', nb.json?.skipped, ['.env']);
+    resetRepo();
+    fs.writeFileSync(path.join(repo, 'big.txt'), 'x'.repeat(410 * 1024));
+    const nbig = maestro(['gemini', '--task', 'bigfile', '--prompt', promptFile, '--files', 'a.txt,big.txt'], { MOCK_MODE: 'pass' });
+    R('agy oversize named file status', nbig.json?.status, 'FAIL');
+    R('agy oversize named file error', /^prompt too large: big\.txt/.test(nbig.json?.error ?? ''), true);
+    resetRepo();
+    fs.writeFileSync(path.join(repo, 'small.txt'), 'small\n');
+    const nsm = maestro(['gemini', '--task', 'smallfile', '--prompt', promptFile, '--files', 'a.txt,small.txt'], { MOCK_MODE: 'pass' });
+    R('agy small named file status', nsm.json?.status, 'PASS');
+    // untracked files: secret name and oversize go to skipped without being read
+    resetRepo();
+    fs.mkdirSync(path.join(repo, 'sub'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'sub', '.npmrc'), '//registry:_authToken=zzz\n');
+    fs.writeFileSync(path.join(repo, 'big2.txt'), 'y'.repeat(410 * 1024));
+    fs.writeFileSync(path.join(repo, 'ok2.txt'), 'fine\n');
+    const nun = maestro(['gemini', '--task', 'untracked', '--prompt', promptFile, '--diff', 'HEAD'], { MOCK_MODE: 'pass', MOCK_STDIN_FILE: path.join(tmp, 'agy-un.txt') });
+    R('agy untracked status', nun.json?.status, 'PASS');
+    R('agy untracked skipped', [...(nun.json?.skipped ?? [])].sort(), ['big2.txt', 'sub/.npmrc']);
+    const unSeen = fs.existsSync(path.join(tmp, 'agy-un.txt')) ? fs.readFileSync(path.join(tmp, 'agy-un.txt'), 'utf8') : '';
+    R('agy untracked small file included', unSeen.includes('=== FILE: ok2.txt ==='), true);
+    R('agy untracked secret text absent', unSeen.includes('authToken'), false);
+    resetRepo();
+
+    // ---- gemini oversize review falls back to diff-only ----
+    resetRepo();
+    {
+      const redSeen = path.join(tmp, 'agy-red.txt');
+      fs.rmSync(redSeen, { force: true });
+      fs.writeFileSync(path.join(repo, 'f1.txt'), 'p'.repeat(250 * 1024));
+      fs.writeFileSync(path.join(repo, 'f2.txt'), 'q'.repeat(250 * 1024));
+      wr('a.txt', A0 + 'diff-visible\n');
+      const rd1 = maestro(['gemini', '--task', 'reduced', '--prompt', promptFile, '--files', 'f1.txt', '--diff', 'HEAD'], { MOCK_MODE: 'pass', MOCK_STDIN_FILE: redSeen });
+      R('agy reduced status', rd1.json?.status, 'PASS');
+      R('agy reduced flag', rd1.json?.reduced, 'diff-only');
+      R('agy reduced skipped files', [...(rd1.json?.skipped ?? [])].sort(), ['f1.txt', 'f2.txt']);
+      const seenR = fs.existsSync(redSeen) ? fs.readFileSync(redSeen, 'utf8') : '';
+      R('agy reduced prompt has diff', seenR.includes('diff-visible'), true);
+      R('agy reduced prompt has no file body', /=== FILE:|ppppp|qqqqq/.test(seenR), false);
+      R('agy reduced prompt.txt has no file body', /=== FILE:|ppppp|qqqqq/.test(fs.readFileSync(path.join(rd1.json?.log ?? '', 'prompt.txt'), 'utf8')), false);
+      // paired: the diff alone is over the cap
+      resetRepo();
+      wr('a.txt', A0 + 'z'.repeat(410 * 1024) + '\n');
+      fs.writeFileSync(path.join(repo, 'f3.txt'), 'small\n');
+      const rd2 = maestro(['gemini', '--task', 'diffbig', '--prompt', promptFile, '--files', 'f3.txt', '--diff', 'HEAD'], { MOCK_MODE: 'pass' });
+      R('agy diff over cap status', rd2.json?.status, 'FAIL');
+      R('agy diff over cap error', rd2.json?.error, 'prompt too large');
+      R('agy diff over cap not reduced', rd2.json?.reduced, undefined);
+      resetRepo();
+    }
+
+    // ---- status totals from run summaries (own repo, so own store) ----
+    {
+      const repo2 = path.join(tmp, 'r2');
+      fs.mkdirSync(repo2, { recursive: true });
+      git(['init', '-q'], repo2);
+      const status2 = () => {
+        const r = spawnSync(process.execPath, [runnerPath, 'status'], { cwd: repo2, encoding: 'utf8', windowsHide: true, timeout: 120000, env: baseEnv });
+        try { return JSON.parse((r.stdout ?? '').trim().split('\n').pop()); } catch { return null; }
+      };
+      const st0 = status2();
+      R('status totals no runs', st0?.totals, { codex: { runs: 0, input: 0, output: 0 }, gemini: { runs: 0, input: 0, output: 0 }, since: '' });
+      const rdir = path.join(st0?.store ?? path.join(tmp, 'nostore'), 'maestro', 'runs');
+      const put = (id, o) => { fs.mkdirSync(path.join(rdir, id), { recursive: true }); fs.writeFileSync(path.join(rdir, id, 'summary.json'), typeof o === 'string' ? o : JSON.stringify(o)); };
+      put('20260101-000000-codex-a', { cmd: 'codex', tokens: { input: 100, output: 10 } });
+      put('20260102-000000-gemini-b', { cmd: 'gemini', tokens: { input: 50, output: 5 } });
+      put('20260103-000000-bad', '{not json');
+      const st1 = status2();
+      R('status totals sum', st1?.totals, { codex: { runs: 1, input: 100, output: 10 }, gemini: { runs: 1, input: 50, output: 5 }, since: '20260101-000000-codex-a' });
+    }
 
     // ---- gemini secret filter: diff.noprefix, modified .env, rename away from .env ----
     resetRepo();

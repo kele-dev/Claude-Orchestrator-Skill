@@ -32,6 +32,7 @@ Gemini never writes files and never gets tools. It receives content on stdin onl
 |---|---|---|
 | PASS | codex, gemini | Codex: review `git diff` of the task files, run the project check. Gemini: read the findings and decide each. |
 | FAIL | codex, gemini | One retry with a fixed brief; then the `orchestrator:on` ladder (`haiku-coder`, then `sonnet-dev`) with the failed summary in the brief. |
+| FAIL `prompt too large` | gemini | Not retried at the same size. Split the review into several runs (fewer files or a narrower `--diff` path) before the `orchestrator:on` ladder. |
 | VIOLATION | codex, gemini | Same as FAIL. Files changed outside `--files` or the tree changed during the run; the working tree is left as it was. |
 | QUOTA | codex, gemini | No retry on that worker. Codex tasks go to the ladder; Gemini tasks go to `Explore` (haiku). One line to the user. |
 | DENIED | gemini | Retry once with "you have no tools; answer from the content below"; then `Explore`. |
@@ -46,6 +47,6 @@ Skipped paths are listed in the summary `skipped` field.
 
 ## Privacy note
 - Code is sent to OpenAI (Codex) and Google (Gemini through Antigravity CLI).
-- Codex sees every tracked file, including tracked secrets. Secret-path skipping applies to Gemini only.
+- Tracked files with secret-style names are removed from Codex's working copy unless named in `--files`; this only prevents accidental reading and is not a boundary: the files stay in git history (`git show <commit>:.env` works in the worktree) and the main checkout is readable on disk, so keep real secrets out of git. Gemini skips secret paths in its prompt.
 - Maestro is opt-in per project (`on`); turn it off with `off`.
 - Both CLIs use the user's own subscription login. No API keys.

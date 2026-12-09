@@ -324,3 +324,25 @@ export function applyPatch({ tree, patchFile }) {
   }
   return { ok: true, error: '' };
 }
+
+const ENV_DENY_RE = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE_KEY|ACCESS_KEY|API_KEY|APIKEY)/i;
+const ENV_DENY_PREFIX = ['ANTHROPIC_', 'AWS_', 'AZURE_', 'GITHUB_', 'GH_', 'NPM_', 'CLAUDE_CODE_'];
+const ENV_KEEP = new Set(['PATH', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'TMPDIR', 'SYSTEMROOT', 'COMSPEC', 'PATHEXT']);
+const ENV_PROVIDER = { codex: { keep: ['OPENAI_', 'CODEX_'], drop: ['GEMINI_', 'GOOGLE_'] }, gemini: { keep: ['GEMINI_', 'GOOGLE_'], drop: ['OPENAI_', 'CODEX_'] } };
+
+// Copy of env for a worker CLI without credentials of other tools (denylist by name; narrows exposure, not a boundary).
+export function workerEnv(env, worker) {
+  const prov = ENV_PROVIDER[worker] || { keep: [], drop: [] };
+  const out = {};
+  for (const [k, v] of Object.entries(env || {})) {
+    const up = k.toUpperCase();
+    if (ENV_KEEP.has(up)) { out[k] = v; continue; }
+    if (prov.drop.some((p) => up.startsWith(p))) continue;
+    if (ENV_DENY_RE.test(k) || ENV_DENY_PREFIX.some((p) => up.startsWith(p))) {
+      // provider prefixes are kept even when the name looks secret (login by API key)
+      if (!prov.keep.some((p) => up.startsWith(p))) continue;
+    }
+    out[k] = v;
+  }
+  return out;
+}

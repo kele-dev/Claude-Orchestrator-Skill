@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SessionStart hook: prints the per-project orchestrator store path, lesson index, checkpoints and digest command.
 // Store computation (lib.storeInfo) mirrors skills/learn/reference.md "## Store command". Fails open: any error prints nothing.
-import { closeSync, openSync, readdirSync, statSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeDbg, pruneState, readBytes, readStdin, storeCacheFile, storeInfo, writeAtomic } from './lib.mjs';
@@ -50,13 +50,29 @@ function listMd(dir, prefix = '') {
   }
 }
 
+// Store and main from the per-session cache when it was written for the same cwd; null otherwise (fail open).
+function cachedInfo(cacheFile, cwd) {
+  if (!cacheFile) return null;
+  try {
+    const c = JSON.parse(readFileSync(cacheFile, 'utf8'));
+    if (c?.cwd === cwd && typeof c.store === 'string' && c.store !== '' && typeof c.main === 'string' && c.main !== '') return { main: c.main, store: c.store };
+  } catch (e) {
+    if (e?.code !== 'ENOENT') dbg(e);
+  }
+  return null;
+}
+
 function run(input) {
   const cwd = input?.cwd;
   if (typeof cwd !== 'string' || cwd === '') return '';
 
-  const { main, store } = storeInfo(cwd);
   const cacheFile = storeCacheFile(input?.session_id);
-  if (cacheFile) writeAtomic(cacheFile, JSON.stringify({ cwd, store }));
+  let info = cachedInfo(cacheFile, cwd);
+  if (!info) {
+    info = storeInfo(cwd);
+    if (cacheFile) writeAtomic(cacheFile, JSON.stringify({ cwd, store: info.store, main: info.main }));
+  }
+  const { main, store } = info;
   const lines = [`Orchestrator store: ${cleanPath(store)}`];
   const editOff = process.env.ORCH_GUARD === 'off';
   const readOff = process.env.ORCH_READ_GUARD === 'off';

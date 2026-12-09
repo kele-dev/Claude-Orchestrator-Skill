@@ -640,6 +640,45 @@ const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
     if (headPlan.status !== 0 || !lines(headPlan).includes('skip=true')) err('scripts/eval-select.mjs', `smoke "plan --base HEAD": expected exit 0 and skip=true, got exit ${headPlan.status}`);
   } else console.log('note: git unavailable or not a repository, skipping eval-select --base HEAD smokes');
 }
+// 8h-rename. eval-select sees both sides of a rename: a file moved out of a mapped prefix still selects its old case
+{
+  if (spawnSync('git', ['--version']).status === 0) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-evalsel-rename-'));
+    try {
+      fs.mkdirSync(path.join(tmp, 'scripts'));
+      fs.mkdirSync(path.join(tmp, 'evals'));
+      fs.mkdirSync(path.join(tmp, 'skills', 'status'), { recursive: true });
+      fs.copyFileSync(path.join(root, 'scripts', 'eval-select.mjs'), path.join(tmp, 'scripts', 'eval-select.mjs'));
+      fs.copyFileSync(path.join(root, 'evals', 'touches.json'), path.join(tmp, 'evals', 'touches.json'));
+      const git = (...a) => spawnSync('git', a, { cwd: tmp, encoding: 'utf8' });
+      const commit = (msg) => {
+        git('add', '-A');
+        if (git('-c', 'user.name=smoke', '-c', 'user.email=smoke@example.invalid', 'commit', '-q', '-m', msg).status !== 0) return '';
+        return git('rev-parse', 'HEAD').stdout.trim();
+      };
+      const sel = (args) => spawnSync(process.execPath, [path.join(tmp, 'scripts', 'eval-select.mjs'), ...args], { encoding: 'utf8', cwd: tmp });
+      const lines = (r) => (r.stdout ?? '').split('\n').filter(Boolean);
+      git('init', '-q');
+      fs.writeFileSync(path.join(tmp, 'skills', 'status', 'SKILL.md'), '---\nname: status\n---\n');
+      fs.writeFileSync(path.join(tmp, 'evals', 'README.md'), 'a\n');
+      const first = commit('first');
+      fs.mkdirSync(path.join(tmp, 'docs'));
+      git('mv', 'skills/status/SKILL.md', 'docs/moved.md');
+      const second = commit('rename out of skills');
+      fs.writeFileSync(path.join(tmp, 'evals', 'README.md'), 'b\n');
+      const third = commit('docs only');
+      if (!first || !second || !third) err('scripts/eval-select.mjs', 'smoke "rename": could not create the temp git commits');
+      else {
+        const renamed = sel(['--base', first]);
+        if (renamed.status !== 0 || JSON.stringify(lines(renamed)) !== JSON.stringify(['status-slash']) || lines(renamed).includes('skip=true')) err('scripts/eval-select.mjs', `smoke "rename --base first": expected [status-slash] with exit 0, got exit ${renamed.status} [${lines(renamed).join(', ')}]`);
+        const noEval = sel(['--base', second, '--plan']);
+        if (noEval.status !== 0 || !lines(noEval).includes('skip=true')) err('scripts/eval-select.mjs', `smoke "rename paired docs-only --base second --plan": expected exit 0 and skip=true, got exit ${noEval.status}`);
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+}
 
 // 8i. Smoke tests: scripts/otel-export.mjs writes GenAI spans without message content (temp dir only)
 {

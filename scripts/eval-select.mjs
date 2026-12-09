@@ -33,7 +33,7 @@ if (argValue('--files') !== undefined) {
 } else if (argValue('--base') !== undefined) {
   const ref = argValue('--base');
   if (!/^[A-Za-z0-9][A-Za-z0-9._\/@^~-]*$/.test(ref)) fail(`eval-select: invalid --base ref ${JSON.stringify(ref)}`);
-  const r = spawnSync('git', ['-c', 'core.quotePath=false', 'diff', '--name-only', '-z', `${ref}...HEAD`], { cwd: root, encoding: 'utf8' });
+  const r = spawnSync('git', ['-c', 'core.quotePath=false', 'diff', '--no-renames', '--name-only', '-z', `${ref}...HEAD`], { cwd: root, encoding: 'utf8' });
   if (r.status !== 0) fail((r.stderr ?? '').trim() || `eval-select: git diff ${ref}...HEAD failed`);
   files = r.stdout.split('\0').filter(Boolean);
 } else {
