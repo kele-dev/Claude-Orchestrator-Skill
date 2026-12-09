@@ -36,13 +36,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      # Defaults live only in the on.workflow_dispatch.inputs definitions; workflow_dispatch always passes them, and this step rejects an empty value.
       - name: Validate inputs
         env:
-          RUNS: ${{ inputs.runs || '1' }}
-          MAX_COST: ${{ inputs.max_cost_usd || '3' }}
-          MODEL: ${{ inputs.model || 'claude-opus-5-5' }}
+          RUNS: ${{ inputs.runs }}
+          MAX_COST: ${{ inputs.max_cost_usd }}
+          MODEL: ${{ inputs.model }}
           BASE: ${{ inputs.changed_since }}
-          CASE_IN: ${{ inputs.case || '*' }}
+          CASE_IN: ${{ inputs.case }}
         run: |
           case "$RUNS" in ''|*[!0-9]*|0*) echo "::error::runs must be a whole number of at least 1, got '$RUNS'"; exit 1;; esac
           [ "$RUNS" -le 10 ] 2>/dev/null || { echo "::error::runs must be at most 10, got '$RUNS'"; exit 1; }
@@ -69,7 +70,7 @@ jobs:
         id: select
         env:
           BASE: ${{ inputs.changed_since }}
-          CASE_IN: ${{ inputs.case || '*' }}
+          CASE_IN: ${{ inputs.case }}
         run: |
           out="$GITHUB_OUTPUT"
           if [ -z "$BASE" ]; then
@@ -113,9 +114,9 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           CASE: ${{ steps.select.outputs.case }}
-          RUNS: ${{ inputs.runs || '1' }}
-          MODEL: ${{ inputs.model || 'claude-opus-5-5' }}
-          MAX_COST: ${{ inputs.max_cost_usd || '3' }}
+          RUNS: ${{ inputs.runs }}
+          MODEL: ${{ inputs.model }}
+          MAX_COST: ${{ inputs.max_cost_usd }}
           PARTIAL: ${{ steps.select.outputs.partial }}
           SELECTED: ${{ steps.select.outputs.selected }}
         run: |
