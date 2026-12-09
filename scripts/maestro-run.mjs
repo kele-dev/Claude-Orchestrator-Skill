@@ -325,7 +325,7 @@ async function cmdCodex(argv) {
 
   const c = ctx();
   const t0 = Date.now();
-  const base0 = { cmd: 'codex', runId: '', status: '', files: [], extraFiles: [], selfReport: {}, tokens: { input: 0, output: 0 }, seconds: 0, error: '', log: '' };
+  const base0 = { cmd: 'codex', runId: '', status: '', files: [], extraFiles: [], selfReport: {}, hidden: [], hideFailed: [], tokens: { input: 0, output: 0 }, seconds: 0, error: '', log: '' };
   if (!c.cfg.enabled) emit({ ...base0, status: 'DISABLED', error: 'maestro is not enabled for this project' });
   const lb = ledgerBlocked(readLedger(c.home), 'codex', new Date(), 0);
   if (lb.blocked) emit({ ...base0, status: 'QUOTA', error: lb.reason });
@@ -360,6 +360,16 @@ async function cmdCodex(argv) {
   };
 
   try {
+    // Tracked files with secret-style names are removed from the worktree (not the main tree) unless named in --files.
+    const named = new Set(files.map(cmpKey));
+    const hidden = [];
+    const hideFailed = [];
+    for (const p of git(wt, ['ls-files', '-z']).out.split('\0').filter(Boolean)) {
+      if (!isSecretPath(p) || named.has(cmpKey(normPath(p)))) continue;
+      try { rmSync(join(wt, p), { force: true }); hidden.push(p); } catch { hideFailed.push(p); }
+    }
+    sum.hidden = hidden;
+    sum.hideFailed = hideFailed;
     const bin = resolveBin('MAESTRO_CODEX_BIN', 'codex');
     if (bin.error) end('FAIL', `codex: ${bin.error}`);
     const prof = c.cfg.profiles[profile] || {};
@@ -394,6 +404,11 @@ async function cmdCodex(argv) {
       cwd: wt, input: prompt, timeoutMs: c.cfg.codex.timeoutMin * 60000,
       outFile: join(run.dir, 'events.jsonl'), errFile: join(run.dir, 'stderr.txt'),
     });
+    // Put the hidden files back from the snapshot commit (worktree only; a worker `git add -A` cannot break it) so they never count as changes or enter the patch.
+    if (hidden.length) {
+      const rs = git(wt, ['--literal-pathspecs', 'checkout', snap.base, '--pathspec-from-file=-', '--pathspec-file-nul'], { input: hidden.join('\0') + '\0' });
+      if (rs.status !== 0) end('FAIL', `could not restore hidden files: ${rs.err.trim()}`);
+    }
     let selfReport = {};
     try { selfReport = JSON.parse(readFileSync(resultFile, 'utf8')); } catch { /* none */ }
     sum.selfReport = selfReport;

@@ -32,6 +32,7 @@ process.stdin.on('end', () => {
     const t = fs.readFileSync(path.join(dir, process.env.MOCK_ASSERT_FILE), 'utf8');
     if (!t.includes(process.env.MOCK_ASSERT_TEXT)) process.exit(3);
   }
+  if (process.env.MOCK_PROBE) fs.writeFileSync(process.env.MOCK_PROBE, fs.existsSync(path.join(dir, '.env')) ? 'present' : 'absent');
   const f = process.env.MOCK_FILE;
   fs.appendFileSync(path.join(dir, f), 'changed by codex\\n');
   if (mode === 'extra') fs.writeFileSync(path.join(dir, 'extra.txt'), 'extra\\n');
@@ -148,7 +149,7 @@ export async function run(ctx) {
     const gitEnv = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
     const baseEnv = {
       ...process.env, ...gitEnv, HOME: home, USERPROFILE: home, MAESTRO_CODEX_BIN: codexMock, MAESTRO_AGY_BIN: agyMock,
-      GITHUB_TOKEN: 'ghp_smoke', MOCK_MARKER: marker, MOCK_ARGV_FILE: argvFile, MOCK_STDIN_FILE: '', MOCK_REPO: repo, MOCK_MODE: '', MOCK_FILE: '', MOCK_ASSERT_FILE: '', MOCK_ASSERT_TEXT: '', MOCK_EXPECT: '', MOCK_FORBID: '',
+      GITHUB_TOKEN: 'ghp_smoke', MOCK_MARKER: marker, MOCK_ARGV_FILE: argvFile, MOCK_STDIN_FILE: '', MOCK_REPO: repo, MOCK_PROBE: '', MOCK_MODE: '', MOCK_FILE: '', MOCK_ASSERT_FILE: '', MOCK_ASSERT_TEXT: '', MOCK_EXPECT: '', MOCK_FORBID: '',
     };
     const git = (args, cwd = repo, input) => spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, env: baseEnv, input });
     const maestro = (args, env = {}) => {
@@ -223,6 +224,29 @@ export async function run(ctx) {
     R('codex sequential b.txt', rd('b.txt'), 'b1\nb2\nchanged by codex\n');
     R('codex sequential a.txt kept', rd('a.txt'), A0 + 'changed by codex\n');
     R('codex sequential index unchanged', index(), idx0);
+
+    // ---- tracked secret files are hidden from the codex worktree unless named ----
+    resetRepo();
+    {
+      const probe = path.join(tmp, 'probe.txt');
+      const readProbe = () => (fs.existsSync(probe) ? fs.readFileSync(probe, 'utf8') : 'none');
+      fs.rmSync(probe, { force: true });
+      const h1 = codex('hide', 'a.txt', { MOCK_MODE: 'pass', MOCK_FILE: 'a.txt', MOCK_PROBE: probe });
+      R('codex hide status', h1.json?.status, 'PASS');
+      R('codex hide absent during run', readProbe(), 'absent');
+      R('codex hide recorded', h1.json?.hidden, ['.env']);
+      R('codex hide files', h1.json?.files, ['a.txt']);
+      R('codex hide main .env intact', rd('.env'), 'SECRET_TOKEN=abc123\n');
+      const hp = fs.readFileSync(path.join(h1.json?.log ?? '', 'patch.diff'), 'utf8');
+      R('codex hide not in patch', /\.env|SECRET_TOKEN/.test(hp), false);
+      resetRepo();
+      fs.rmSync(probe, { force: true });
+      const h2 = codex('named', 'a.txt,.env', { MOCK_MODE: 'pass', MOCK_FILE: 'a.txt', MOCK_PROBE: probe });
+      R('codex named secret status', h2.json?.status, 'PASS');
+      R('codex named secret present during run', readProbe(), 'present');
+      R('codex named secret not hidden', h2.json?.hidden, []);
+      resetRepo();
+    }
 
     // ---- dirty start ----
     resetRepo();

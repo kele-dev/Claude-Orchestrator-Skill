@@ -47,6 +47,6 @@ Skipped paths are listed in the summary `skipped` field.
 
 ## Privacy note
 - Code is sent to OpenAI (Codex) and Google (Gemini through Antigravity CLI).
-- Codex sees every tracked file, including tracked secrets. Secret-path skipping applies to Gemini only.
+- Tracked files with secret-style names are removed from Codex's working copy unless named in `--files`; this only prevents accidental reading and is not a boundary: the files stay in git history (`git show <commit>:.env` works in the worktree) and the main checkout is readable on disk, so keep real secrets out of git. Gemini skips secret paths in its prompt.
 - Maestro is opt-in per project (`on`); turn it off with `off`.
 - Both CLIs use the user's own subscription login. No API keys.
