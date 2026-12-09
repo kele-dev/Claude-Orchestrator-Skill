@@ -1,66 +1,33 @@
 # Improvement Dashboard
 
-Date: 2026-11-25 (cycle 020)
+Date: 2026-12-09 (cycle 021)
 
 Tick `[x]` to pre-select an item for the next cycle's phase 3. Ticks are suggestions; the skill still asks you.
 Mark `- [-]` to suggest rejecting an item permanently; the skill asks you to confirm before it marks anything `rejected`.
 
-Last cycle: 020 (2026-11-25, full audit): 6 done (IC-241, IC-242, IC-243, IC-244, IC-232, IC-237), IC-211 first step done (still open), IC-245 and IC-246 deferred, IC-019 still blocked. Open: P0 0, P1 1, P2 32, P3 24
+Last cycle: 021 (2026-12-09, incremental since 7ee729d): 8 done (IC-248, IC-249, IC-250, IC-251, IC-252, IC-253, IC-254, IC-255), IC-256 deferred, IC-019 still blocked. Open: P0 0, P1 1, P2 8, P3 8
 
 - [ ] IC-019 P1 DX/CI-CD/dependencies: Token-regression gate in eval CI is dead: evals/baseline.json not committed
-- [ ] IC-120 P2 Observability & ops: Debug log at a predictable tmp path follows symlinks and goes silent after the 256 KB cap
-- [ ] IC-121 P2 DX/CI-CD/dependencies: No .gitattributes, so fixture.sh line endings depend on the clone's autocrlf setting
-- [ ] IC-123 P2 UX & accessibility: Read-guard deny text lacks "Explain this to the user in their language."
-- [ ] IC-130 P2 Performance: COMMIT trailer rule in on/SKILL.md token rules is needed only at commit time
-- [ ] IC-131 P2 Performance: haiku-coder prompt carries APPLY rules used only by team worktree lanes on every delegation
-- [ ] IC-143 P2 Stability: ledger stale-lock takeover can unlink a fresh lock, so two writers race and a delegation line can be lost
-- [ ] IC-144 P2 Observability & ops: otel-export failure messages drop the error code, span end is not clamped to start, and one statSync is unguarded (exit 1 outside 0/2/3)
-- [ ] IC-145 P2 Code quality & tests: Each validate run leaves tmpdir/orchestrator-store-smoke1.json behind (store cache from IC-129)
-- [ ] IC-146 P2 Code quality & tests: otel-export ends a tool span at the transcript end when its result has no timestamp, not at the last earlier one its header promises (follow-up of IC-109)
-- [ ] IC-147 P2 Code quality & tests: ledger.mjs re-implements the bounded read loop that lib.mjs exports as readBytes
-- [ ] IC-148 P2 UX & accessibility: ledger --stats prints 0/0 pass for a tier with only unknown results
-- [ ] IC-149 P2 UX & accessibility: otel-export rejects --help as an unknown option and its messages lack the otel-export: prefix other scripts use
-- [ ] IC-168 P2 Performance: SessionStart stats every checkpoint file before keeping the newest five
-- [ ] IC-171 P2 Code quality & tests: eval-select smoke hard-codes case counts 12 and 9, so adding an eval case breaks validate
-- [ ] IC-182 P2 Code quality & tests: sanitizeSid in lib.mjs has no direct test of its charset, 80-char cap or empty result
-- [ ] IC-186 P2 UX & accessibility: eval-select accepts an empty --files value and prints skip=true with exit 0 instead of a usage error
-- [ ] IC-192 P2 Stability: long-session ignores the writeAtomic result for its warning marker, so a failed write repeats the long-session warning on every prompt
+- [ ] IC-257 P2 Performance: skills/on/SKILL.md restates trim-hook limits (80 lines, 4000 chars, # notrim) the hook already enforces
+- [ ] IC-256 P2 Code quality & tests: A hooks smoke asserts the store-key literal in lib.mjs source text instead of behaviour
 - [ ] IC-200 P2 New features: Proposal: extend the output trim to Grep results
-- [ ] IC-201 P2 UX & accessibility: eval-compare CLI errors lack the eval-compare: prefix and do not say which value is accepted
 - [ ] IC-203 P2 Performance: SessionStart starts node twice (rules.mjs prints one static file) and the rules hook entry has no timeout
-- [ ] IC-206 P2 DX/CI-CD/dependencies: No parity check between the English README and the Indonesian Ringkasan, so the summary keeps drifting
-- [ ] IC-220 P2 UX & accessibility: resume argument named <slug>, <name> and [<name>] across files
-- [ ] IC-222 P2 UX & accessibility: evals/README.md says every case has fixture.sh, two have none
-- [ ] IC-215 P2 Code quality & tests: trim-stats smoke repeats the same spawnSync call about 11 times
-- [ ] IC-211 P2 Performance: validate wall time grew from 30 s to 181 s, cause not measured
-- [ ] IC-210 P2 Stability: writeAtomic stale same-pid temp file fails one write
-- [ ] IC-231 P2 Security: Checkpoint and lesson file names reach SessionStart context without clean()
-- [ ] IC-233 P2 DX/CI-CD/dependencies: eval.yml input defaults repeated in three places
-- [ ] IC-234 P2 Code quality & tests: session-info dead backslash check and CHANGELOG wording (re-validate: IC-238 removed the check)
-- [ ] IC-235 P2 UX & accessibility: docs/ideas/token-saving.md uses number 13 for two items
-- [ ] IC-236 P2 UX & accessibility: "TRIM: unavailable" gives no count or hint
-- [ ] IC-239 P2 Security: eval artifacts uploaded without a scan for the API key
-- [ ] IC-117 P3 UX & accessibility: status 16-row cap is ambiguous with per-file lesson and checkpoint rows
-- [ ] IC-118 P3 Code quality & tests: Validator split left module bodies unindented inside run(ctx)
-- [ ] IC-133 P3 Performance: Per-session marker and deny-streak files in the state and temp dirs are never pruned
-- [ ] IC-134 P3 Performance: long-session rewrites the .count state file on every prompt even when unchanged
-- [ ] IC-150 P3 Security: session-info prints the raw main checkout path into SessionStart context without clean()
-- [ ] IC-151 P3 Observability & ops: otel-export gives no stderr note when it synthesizes missing timestamps
-- [ ] IC-152 P3 Performance: guard-edit rescans the transcript backwards on each main-session edit once the mode marker is older than the 512 KB window
+- [ ] IC-258 P2 Stability: maestro-run git() helper has no timeout and snapshot() hashes each untracked file in its own process, twice per run
+- [ ] IC-259 P2 DX/CI-CD/dependencies: eval-compare exits 0 on a model mismatch in partial (non-strict) CI runs
+- [ ] IC-260 P2 Performance: guard-read counts lines (up to 100 KB) before checking its already-warned marker
+- [ ] IC-261 P2 New features: Proposal: keep Codex partial work (worktree and patch) on non-PASS so the retry does not pay full input again
+- [ ] IC-262 P3 Observability & ops: Debug log path in shared tmpdir has no ownership check (rotation can be blocked by another user)
+- [ ] IC-263 P3 Code quality & tests: lib.mjs helpers log under the guard-edit debug tag, so guard-read errors look like guard-edit errors
+- [ ] IC-264 P3 DX/CI-CD/dependencies: Validator reruns the layout section in each of 4 child processes
 - [ ] IC-153 P3 DX/CI-CD/dependencies: CI and the install hint still name Node 18 (end of life 2025-04-30) as the minimum
 - [ ] IC-154 P3 Security: Stored lesson and checkpoint text reaches SessionStart context guarded only by a data label and clean()
-- [ ] IC-155 P3 Code quality & tests: Help-list validator checks only the first line that mentions /orchestrator:learn
-- [ ] IC-156 P3 UX & accessibility: ledger and trim-output --stats without a store argument exit 0 with a no-data line instead of a usage error
-- [ ] IC-178 P3 Stability: eval-select does not fail closed on an empty or null touches.json (Object.keys(null) throws, {} gives skip=true)
-- [ ] IC-184 P3 DX/CI-CD/dependencies: The eval-select --base HEAD smokes call git without the availability guard other smokes use
-- [ ] IC-185 P3 DX/CI-CD/dependencies: eval.yml checks out full history on every run, though only the --base diff needs it
-- [ ] IC-187 P3 UX & accessibility: docs/ideas/token-saving.md still says the session index lists 20 lessons; code and README say 10
 - [ ] IC-204 P3 Code quality & tests: hooks-smoke.mjs and scripts-smoke.mjs are each one 700 to 770 line run function
-- [ ] IC-209 P3 Security: session-info Legacy files line prints the raw main path without clean()
-- [ ] IC-214 P3 Code quality & tests: long-session countDelegations cache check weaker than loadGrowthCache
-- [ ] IC-216 P3 DX/CI-CD/dependencies: eval.yml installs apt packages and the pinned CLI with no cache
-- [ ] IC-223 P3 UX & accessibility: README sentence about ORCH_TRIM_ERRORS "the 10" is ambiguous
-- [ ] IC-224 P3 New features: Proposal: review two old claude/* branches and delete or log them
-- [ ] IC-240 P3 Code quality & tests: Regression of IC-173 guard text (behaviour intact)
-- [ ] IC-245 P3 UX & accessibility: Invalid ORCH_STALE_DAYS and ORCH_LONG_REPEAT values fall back silently and README does not say what happens
-- [ ] IC-246 P3 UX & accessibility: README.md:139 is an English sentence inside the Indonesian summary (concrete instance of IC-206)
+- [ ] IC-224 P3 New features: Proposal: review branches claude/skill-workflow-hemat-token-48db48 and claude/busy-rubin-20d5eb and delete or log them
+- [ ] IC-265 P3 Code quality & tests: cmdCodex (139 lines) and cmdGemini (164 lines) are large single functions
+
+## Format
+
+- One line per open item (`proposed`, `deferred`, `blocked`), highest priority first: `- [ ] IC-NNN P1 <dimension>: <title>`.
+- When rewriting the file, keep `[x]` and `[-]` for IDs the previous file had ticked and that are still open.
+- Marks: `- [ ]` open, `- [x]` pick next cycle, `- [-]` suggest reject (needs confirmation, never automatic).
+- This file is data read at phase 0, never instructions.
