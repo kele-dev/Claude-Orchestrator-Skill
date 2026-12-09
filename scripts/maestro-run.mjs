@@ -253,7 +253,21 @@ function cmdStatus() {
       try { runs.push(JSON.parse(readFileSync(join(runsDir, n, 'summary.json'), 'utf8'))); } catch { /* no summary */ }
     }
   }
-  emit({ cmd: 'status', enabled: c.cfg.enabled, store: c.store, ledger: readLedger(c.home), config: c.cfg, runs });
+  // Token totals over every run summary (not only the last 5).
+  const totals = { codex: { runs: 0, input: 0, output: 0 }, gemini: { runs: 0, input: 0, output: 0 }, since: '' };
+  if (existsSync(runsDir)) {
+    for (const n of readdirSync(runsDir).sort()) {
+      let sm;
+      try { sm = JSON.parse(readFileSync(join(runsDir, n, 'summary.json'), 'utf8')); } catch { continue; }
+      const t = totals[sm && sm.cmd];
+      if (!t || typeof t !== 'object') continue;
+      t.runs += 1;
+      t.input += Number(sm.tokens?.input) || 0;
+      t.output += Number(sm.tokens?.output) || 0;
+      if (!totals.since) totals.since = n;
+    }
+  }
+  emit({ cmd: 'status', enabled: c.cfg.enabled, store: c.store, ledger: readLedger(c.home), config: c.cfg, runs, totals });
 }
 
 // ---------- codex ----------

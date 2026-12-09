@@ -336,6 +336,26 @@ export async function run(ctx) {
       resetRepo();
     }
 
+    // ---- status totals from run summaries (own repo, so own store) ----
+    {
+      const repo2 = path.join(tmp, 'r2');
+      fs.mkdirSync(repo2, { recursive: true });
+      git(['init', '-q'], repo2);
+      const status2 = () => {
+        const r = spawnSync(process.execPath, [runnerPath, 'status'], { cwd: repo2, encoding: 'utf8', windowsHide: true, timeout: 120000, env: baseEnv });
+        try { return JSON.parse((r.stdout ?? '').trim().split('\n').pop()); } catch { return null; }
+      };
+      const st0 = status2();
+      R('status totals no runs', st0?.totals, { codex: { runs: 0, input: 0, output: 0 }, gemini: { runs: 0, input: 0, output: 0 }, since: '' });
+      const rdir = path.join(st0?.store ?? path.join(tmp, 'nostore'), 'maestro', 'runs');
+      const put = (id, o) => { fs.mkdirSync(path.join(rdir, id), { recursive: true }); fs.writeFileSync(path.join(rdir, id, 'summary.json'), typeof o === 'string' ? o : JSON.stringify(o)); };
+      put('20260101-000000-codex-a', { cmd: 'codex', tokens: { input: 100, output: 10 } });
+      put('20260102-000000-gemini-b', { cmd: 'gemini', tokens: { input: 50, output: 5 } });
+      put('20260103-000000-bad', '{not json');
+      const st1 = status2();
+      R('status totals sum', st1?.totals, { codex: { runs: 1, input: 100, output: 10 }, gemini: { runs: 1, input: 50, output: 5 }, since: '20260101-000000-codex-a' });
+    }
+
     // ---- gemini secret filter: diff.noprefix, modified .env, rename away from .env ----
     resetRepo();
     git(['config', 'diff.noprefix', 'true']);

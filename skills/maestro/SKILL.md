@@ -42,5 +42,5 @@ Maestro is `orchestrator:on` with two workers. Every `orchestrator:on` rule appl
 
 ## 6. Report
 - The `orchestrator:on` table plus a `worker` column (codex, gemini, haiku, sonnet).
-- Quota line, e.g. `Quota: codex 2 runs (227k in) · gemini 3 of 100 runs today`.
+- Quota line, e.g. `Quota: codex 2 runs (227k in) · gemini 3 of 100 runs today`. Take the token numbers from the `totals` of `maestro-run.mjs status` (summed over all runs).
 - The token line still lists Claude agents.
