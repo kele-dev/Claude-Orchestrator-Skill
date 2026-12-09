@@ -490,6 +490,7 @@ async function cmdGemini(argv) {
 
   // Inputs.
   const fileBlocks = [];
+  const extraSkipped = [];
   const have = new Set();
   const addFile = (display, abs, text) => {
     if (have.has(display)) return;
@@ -505,12 +506,13 @@ async function cmdGemini(argv) {
     if (!statSync(real).isFile()) end('FAIL', `not a file: ${f}`);
     const display = rel.replace(/\\/g, '/');
     if (git(main, ['check-ignore', '-q', '--', display]).status === 0) end('FAIL', `file is git-ignored: ${f}`);
+    if (isSecretPath(display)) { extraSkipped.push(display); continue; }
+    if (statSync(real).size > gcfg.maxPromptKB * 1024) end('FAIL', `prompt too large: ${f}`);
     const buf = readFileSync(real);
     if (looksBinary(buf)) end('FAIL', `binary file: ${f}`);
     addFile(display, real, buf.toString('utf8'));
   }
   let diff = '';
-  const extraSkipped = [];
   if (a.diff !== undefined) {
     // --name-status (not --name-only) so a rename lists both the old and the new name.
     const names = git(main, ['diff', '--name-status', '-z', '-M', a.diff, '--']);
@@ -536,6 +538,7 @@ async function cmdGemini(argv) {
       const abs = join(main, f);
       try {
         if (lstatSync(abs).isSymbolicLink() || !statSync(abs).isFile()) continue;
+        if (isSecretPath(f) || statSync(abs).size > gcfg.maxPromptKB * 1024) { extraSkipped.push(f); continue; }
         const buf = readFileSync(abs);
         if (looksBinary(buf)) { extraSkipped.push(f); continue; }
         addFile(f, abs, buf.toString('utf8'));

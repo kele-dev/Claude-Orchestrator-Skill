@@ -280,6 +280,35 @@ export async function run(ctx) {
     try { led = JSON.parse(fs.readFileSync(ledgerFile, 'utf8')); } catch { led = null; }
     R('agy runs counted', led?.gemini?.runs, 2);
 
+    // ---- gemini named files: secret check and size cap run before reading ----
+    resetRepo();
+    fs.writeFileSync(path.join(repo, '.env'), Buffer.from([83, 69, 0, 1, 2, 0, 255]));
+    const nb = maestro(['gemini', '--task', 'binenv', '--prompt', promptFile, '--files', 'a.txt,.env'], { MOCK_MODE: 'pass' });
+    R('agy binary .env status', nb.json?.status, 'PASS');
+    R('agy binary .env skipped', nb.json?.skipped, ['.env']);
+    resetRepo();
+    fs.writeFileSync(path.join(repo, 'big.txt'), 'x'.repeat(410 * 1024));
+    const nbig = maestro(['gemini', '--task', 'bigfile', '--prompt', promptFile, '--files', 'a.txt,big.txt'], { MOCK_MODE: 'pass' });
+    R('agy oversize named file status', nbig.json?.status, 'FAIL');
+    R('agy oversize named file error', /^prompt too large: big\.txt/.test(nbig.json?.error ?? ''), true);
+    resetRepo();
+    fs.writeFileSync(path.join(repo, 'small.txt'), 'small\n');
+    const nsm = maestro(['gemini', '--task', 'smallfile', '--prompt', promptFile, '--files', 'a.txt,small.txt'], { MOCK_MODE: 'pass' });
+    R('agy small named file status', nsm.json?.status, 'PASS');
+    // untracked files: secret name and oversize go to skipped without being read
+    resetRepo();
+    fs.mkdirSync(path.join(repo, 'sub'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'sub', '.npmrc'), '//registry:_authToken=zzz\n');
+    fs.writeFileSync(path.join(repo, 'big2.txt'), 'y'.repeat(410 * 1024));
+    fs.writeFileSync(path.join(repo, 'ok2.txt'), 'fine\n');
+    const nun = maestro(['gemini', '--task', 'untracked', '--prompt', promptFile, '--diff', 'HEAD'], { MOCK_MODE: 'pass', MOCK_STDIN_FILE: path.join(tmp, 'agy-un.txt') });
+    R('agy untracked status', nun.json?.status, 'PASS');
+    R('agy untracked skipped', [...(nun.json?.skipped ?? [])].sort(), ['big2.txt', 'sub/.npmrc']);
+    const unSeen = fs.existsSync(path.join(tmp, 'agy-un.txt')) ? fs.readFileSync(path.join(tmp, 'agy-un.txt'), 'utf8') : '';
+    R('agy untracked small file included', unSeen.includes('=== FILE: ok2.txt ==='), true);
+    R('agy untracked secret text absent', unSeen.includes('authToken'), false);
+    resetRepo();
+
     // ---- gemini secret filter: diff.noprefix, modified .env, rename away from .env ----
     resetRepo();
     git(['config', 'diff.noprefix', 'true']);
