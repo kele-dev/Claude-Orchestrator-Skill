@@ -154,19 +154,19 @@ export function parseResetTime(message, now) {
   return new Date(now.getTime() + 5 * HOUR_MS);
 }
 
-function sumUsage(input, output) {
-  return { input: input || 0, output: output || 0 };
+function sumUsage(input, output, cached) {
+  return { input: input || 0, cached: cached || 0, output: output || 0 };
 }
 
 export function classifyCodex({ exitCode, events }) {
-  let tokens = sumUsage(0, 0);
+  let tokens = sumUsage(0, 0, 0);
   let failure = '';
   let quota = '';
   let completed = false;
   for (const ev of events || []) {
     if (ev && ev.type === 'turn.completed') {
       completed = true;
-      if (ev.usage) tokens = sumUsage(ev.usage.input_tokens, ev.usage.output_tokens);
+      if (ev.usage) tokens = sumUsage(ev.usage.input_tokens, ev.usage.output_tokens, ev.usage.cached_input_tokens);
     }
     if (ev && (ev.type === 'turn.failed' || ev.type === 'error')) {
       const msg = String(ev.error?.message ?? ev.message ?? '');
@@ -185,7 +185,7 @@ export function classifyGemini({ exitCode, result, stderr }) {
   const err = result?.error == null ? '' : String(result.error);
   const errText = result?.error == null ? '' : typeof result.error === 'string' ? err : JSON.stringify(result.error);
   const usage = result?.usage || {};
-  const tokens = sumUsage(usage.input_tokens, usage.output_tokens);
+  const tokens = sumUsage(usage.input_tokens, usage.output_tokens, usage.cache_read_tokens);
   if (GEMINI_QUOTA_RE.test(String(stderr || '')) || GEMINI_QUOTA_RE.test(errText)) {
     return { status: 'QUOTA', findings: [], tokens, error: errText || String(stderr || '').trim() };
   }

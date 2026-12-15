@@ -38,7 +38,7 @@ process.stdin.on('end', () => {
   if (mode === 'extra') fs.writeFileSync(path.join(dir, 'extra.txt'), 'extra\\n');
   if (mode === 'repoedit') fs.appendFileSync(path.join(process.env.MOCK_REPO, 'a.txt'), 'user edit\\n');
   fs.writeFileSync(out, JSON.stringify({ status: 'done', files_changed: [f], tests: '', notes: 'mock' }));
-  console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1234, output_tokens: 56 } }));
+  console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1234, cached_input_tokens: 1000, output_tokens: 56 } }));
   process.exit(0);
 });
 `;
@@ -68,7 +68,7 @@ process.stdin.on('end', () => {
     console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: '', structured_output: null, usage: { input_tokens: 10, output_tokens: 1 } } }));
     process.exit(0);
   }
-  console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'ok', structured_output: { status: 'done', findings: [{ file: 'a.txt', line: 1, severity: 'low', issue: 'mock finding' }], notes: '' }, usage: { input_tokens: 1000, output_tokens: 50 } } }));
+  console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'ok', structured_output: { status: 'done', findings: [{ file: 'a.txt', line: 1, severity: 'low', issue: 'mock finding' }], notes: '' }, usage: { input_tokens: 1000, cache_read_tokens: 800, output_tokens: 50 } } }));
   process.exit(0);
 });
 `;
@@ -97,7 +97,11 @@ export async function run(ctx) {
     L('classifyCodex quota', lib.classifyCodex({ exitCode: 1, events: [{ type: 'turn.failed', error: { message: quotaMsg } }] }).status, 'QUOTA');
     const cok = lib.classifyCodex({ exitCode: 0, events: [{ type: 'turn.completed', usage: { input_tokens: 226681, output_tokens: 1420 } }] });
     L('classifyCodex ok status', cok.status, 'ok');
-    L('classifyCodex ok tokens', cok.tokens, { input: 226681, output: 1420 });
+    L('classifyCodex ok tokens', cok.tokens, { input: 226681, cached: 0, output: 1420 });
+    const cc = lib.classifyCodex({ exitCode: 0, events: [{ type: 'turn.completed', usage: { input_tokens: 2654355, cached_input_tokens: 2568192, output_tokens: 1420 } }] });
+    L('classifyCodex cached tokens', cc.tokens, { input: 2654355, cached: 2568192, output: 1420 });
+    const cg = lib.classifyGemini({ exitCode: 0, result: { status: 'SUCCESS', structured_output: { findings: [] }, usage: { input_tokens: 1000, cache_read_tokens: 800, output_tokens: 50 } }, stderr: '' });
+    L('classifyGemini cached tokens', cg.tokens, { input: 1000, cached: 800, output: 50 });
     L('classifyCodex retried rate limit then completed', lib.classifyCodex({ exitCode: 0, events: [{ type: 'error', message: 'stream error: rate limit, retrying' }, { type: 'turn.completed', usage: { input_tokens: 5, output_tokens: 1 } }] }).status, 'ok');
     L('classifyCodex exit 2', lib.classifyCodex({ exitCode: 2, events: [] }).status, 'FAIL');
     L('classifyGemini denied', lib.classifyGemini({ exitCode: 0, result: { status: 'SUCCESS', structured_output: null }, stderr: 'jetski: no output produced — a tool required the "command" permission' }).status, 'DENIED');
@@ -206,7 +210,7 @@ export async function run(ctx) {
     const p1 = codex('pass-a', 'a.txt', { MOCK_MODE: 'pass', MOCK_FILE: 'a.txt' });
     R('codex pass status', p1.json?.status, 'PASS');
     R('codex pass files', p1.json?.files, ['a.txt']);
-    R('codex pass tokens', p1.json?.tokens, { input: 1234, output: 56 });
+    R('codex pass tokens', p1.json?.tokens, { input: 1234, cached: 1000, output: 56 });
     R('codex pass selfReport', p1.json?.selfReport?.status, 'done');
     R('codex pass marker', calls(), 1);
     if (process.platform === 'win32') {
@@ -257,6 +261,127 @@ export async function run(ctx) {
     R('codex dirty a.txt byte-identical', rd('a.txt'), dirtyA);
     R('codex dirty b.txt changed', rd('b.txt'), 'b1\nb2\nchanged by codex\n');
     R('codex dirty index unchanged', index(), idx0);
+
+    // ---- untracked file visible to codex ----
+    resetRepo();
+    {
+      const idxU = index();
+      wr('n.txt', 'n1\n');
+      const u1 = codex('untracked', 'n.txt', { MOCK_MODE: 'pass', MOCK_FILE: 'n.txt', MOCK_ASSERT_FILE: 'n.txt', MOCK_ASSERT_TEXT: 'n1' });
+      R('codex untracked status', u1.json?.status, 'PASS');
+      R('codex untracked main content', rd('n.txt'), 'n1\nchanged by codex\n');
+      R('codex untracked still untracked', git(['status', '--porcelain=v1', '--untracked-files=all']).stdout.split('\n').includes('?? n.txt'), true);
+      R('codex untracked index unchanged', index(), idxU);
+      R('codex untracked no temp index left', fs.existsSync(path.join(u1.json?.log ?? '', 'base.index')), false);
+      resetRepo();
+    }
+
+    // ---- chained: second task edits a file the first task created (untracked) ----
+    resetRepo();
+    {
+      const n1 = codex('chain-new', 'new.txt', { MOCK_MODE: 'pass', MOCK_FILE: 'new.txt' });
+      R('codex chain create status', n1.json?.status, 'PASS');
+      const n2 = codex('chain-edit', 'new.txt', { MOCK_MODE: 'pass', MOCK_FILE: 'new.txt', MOCK_ASSERT_FILE: 'new.txt', MOCK_ASSERT_TEXT: 'changed by codex' });
+      R('codex chain edit status', n2.json?.status, 'PASS');
+      R('codex chain edit content', rd('new.txt'), 'changed by codex\nchanged by codex\n');
+      resetRepo();
+    }
+
+    // ---- untracked secret-named file is not named: skipped, never written to the object DB ----
+    resetRepo();
+    {
+      fs.mkdirSync(path.join(repo, 'sub'), { recursive: true });
+      wr('sub/.npmrc', 'token=x\n');
+      wr('vis.txt', 'vis1\n');
+      const sha = git(['hash-object', 'sub/.npmrc']).stdout.trim();
+      const s1 = codex('secret-skip', 'a.txt', { MOCK_MODE: 'pass', MOCK_FILE: 'a.txt', MOCK_ASSERT_FILE: 'vis.txt', MOCK_ASSERT_TEXT: 'vis1' });
+      R('codex secret skip status', s1.json?.status, 'PASS');
+      R('codex secret skip listed', s1.json?.skippedUntracked, ['sub/.npmrc']);
+      R('codex secret skip object absent', git(['cat-file', '-e', sha]).status === 0, false);
+      resetRepo();
+    }
+
+    // ---- oversize untracked file: included when named, skipped when not ----
+    resetRepo();
+    {
+      fs.writeFileSync(path.join(repo, 'big.bin'), Buffer.alloc(5 * 1024 * 1024 + 1, 0x61));
+      const g1 = codex('big-named', 'a.txt,big.bin', { MOCK_MODE: 'pass', MOCK_FILE: 'a.txt' });
+      R('codex big named status', g1.json?.status, 'PASS');
+      R('codex big named not skipped', g1.json?.skippedUntracked, []);
+      const g2 = codex('big-unnamed', 'a.txt', { MOCK_MODE: 'pass', MOCK_FILE: 'a.txt' });
+      R('codex big unnamed status', g2.json?.status, 'PASS');
+      R('codex big unnamed skipped', g2.json?.skippedUntracked, ['big.bin']);
+      resetRepo();
+    }
+
+    // ---- nested repo is never added to the base ----
+    resetRepo();
+    {
+      git(['init', '-q', 'sub2']);
+      const n4 = codex('nested-repo', 'a.txt', { MOCK_MODE: 'pass', MOCK_FILE: 'a.txt' });
+      R('codex nested repo status', n4.json?.status, 'PASS');
+      R('codex nested repo skipped', n4.json?.skippedUntracked, ['sub2/']);
+      resetRepo();
+      fs.rmSync(path.join(repo, 'sub2'), { recursive: true, force: true });
+    }
+
+    // ---- snapshot failure reports the git reason and never calls codex ----
+    resetRepo();
+    {
+      const idxPath = path.join(repo, '.git', 'index');
+      const savedIndex = fs.readFileSync(idxPath);
+      const before = calls();
+      let s5 = null;
+      try {
+        fs.writeFileSync(idxPath, 'garbage');
+        s5 = codex('snap-fail', 'a.txt', { MOCK_MODE: 'pass', MOCK_FILE: 'a.txt' });
+      } finally {
+        fs.writeFileSync(idxPath, savedIndex);
+      }
+      const prefix = 'could not snapshot the working tree: ';
+      const e5 = s5.json?.error ?? '';
+      R('codex snapshot status', s5.json?.status, 'FAIL');
+      R('codex snapshot error detail', e5.startsWith(prefix) && e5.length > prefix.length, true);
+      R('codex snapshot mock not called', calls(), before);
+    }
+    resetRepo();
+
+    // ---- ignored file named in --files is included ----
+    resetRepo();
+    {
+      wr('.gitignore', 'ign.txt\n');
+      wr('ign.txt', 'ig1\n');
+      const g3 = codex('ignored-named', 'ign.txt', { MOCK_MODE: 'pass', MOCK_FILE: 'ign.txt', MOCK_ASSERT_FILE: 'ign.txt', MOCK_ASSERT_TEXT: 'ig1' });
+      R('codex ignored named status', g3.json?.status, 'PASS');
+      R('codex ignored named main content', rd('ign.txt'), 'ig1\nchanged by codex\n');
+      resetRepo();
+      fs.rmSync(path.join(repo, 'ign.txt'), { force: true });
+      fs.rmSync(path.join(repo, '.gitignore'), { force: true });
+    }
+
+    // ---- preflight: --files file missing from the base fails closed before codex ----
+    resetRepo();
+    {
+      git(['init', '-q', 'sub3']);
+      wr('sub3/x.txt', 'x1\n');
+      const before3 = calls();
+      const h3 = codex('preflight', 'sub3/x.txt', { MOCK_MODE: 'pass', MOCK_FILE: 'sub3/x.txt' });
+      R('codex preflight status', h3.json?.status, 'FAIL');
+      R('codex preflight error', (h3.json?.error ?? '').startsWith('files in --files are not visible to codex'), true);
+      R('codex preflight mock not called', calls(), before3);
+      resetRepo();
+      fs.rmSync(path.join(repo, 'sub3'), { recursive: true, force: true });
+    }
+
+    // ---- --files with .. is a usage error; codex is not called ----
+    resetRepo();
+    {
+      const before4 = calls();
+      const u4 = codex('dotdot', '../x.txt', { MOCK_MODE: 'pass', MOCK_FILE: 'a.txt' });
+      R('codex dotdot usage status', u4.json?.status, 'USAGE');
+      R('codex dotdot exit code', u4.status, 1);
+      R('codex dotdot mock not called', calls(), before4);
+    }
 
     // ---- edit during the run ----
     resetRepo();
@@ -370,14 +495,14 @@ export async function run(ctx) {
         try { return JSON.parse((r.stdout ?? '').trim().split('\n').pop()); } catch { return null; }
       };
       const st0 = status2();
-      R('status totals no runs', st0?.totals, { codex: { runs: 0, input: 0, output: 0 }, gemini: { runs: 0, input: 0, output: 0 }, since: '' });
+      R('status totals no runs', st0?.totals, { codex: { runs: 0, input: 0, cached: 0, output: 0 }, gemini: { runs: 0, input: 0, cached: 0, output: 0 }, since: '' });
       const rdir = path.join(st0?.store ?? path.join(tmp, 'nostore'), 'maestro', 'runs');
       const put = (id, o) => { fs.mkdirSync(path.join(rdir, id), { recursive: true }); fs.writeFileSync(path.join(rdir, id, 'summary.json'), typeof o === 'string' ? o : JSON.stringify(o)); };
-      put('20260101-000000-codex-a', { cmd: 'codex', tokens: { input: 100, output: 10 } });
+      put('20260101-000000-codex-a', { cmd: 'codex', tokens: { input: 100, cached: 70, output: 10 } });
       put('20260102-000000-gemini-b', { cmd: 'gemini', tokens: { input: 50, output: 5 } });
       put('20260103-000000-bad', '{not json');
       const st1 = status2();
-      R('status totals sum', st1?.totals, { codex: { runs: 1, input: 100, output: 10 }, gemini: { runs: 1, input: 50, output: 5 }, since: '20260101-000000-codex-a' });
+      R('status totals sum', st1?.totals, { codex: { runs: 1, input: 100, cached: 70, output: 10 }, gemini: { runs: 1, input: 50, cached: 0, output: 5 }, since: '20260101-000000-codex-a' });
     }
 
     // ---- gemini secret filter: diff.noprefix, modified .env, rename away from .env ----

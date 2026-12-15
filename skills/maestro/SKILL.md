@@ -23,7 +23,7 @@ Maestro is `orchestrator:on` with two workers. Every `orchestrator:on` rule appl
 - Plan and PRD as in `orchestrator:on`.
 - Each task gets a profile: `code`, `fix`, `review` or `read` (see `workers.md`).
 - Code-writing tasks always go to Codex.
-- Untracked files are invisible to Codex: never route a task whose input is an untracked file; say so and use the `orchestrator:on` ladder.
+- Untracked files are copied into the Codex worktree base except secret-named or >5 MiB files not named in `--files` (listed in `skippedUntracked`); ignored files are visible only when named in `--files`.
 - Show one routing table (task, worker, effort), then run without waiting (unless `--dry-run`, which stops here).
 
 ## 3. Delegate
@@ -42,5 +42,5 @@ Maestro is `orchestrator:on` with two workers. Every `orchestrator:on` rule appl
 
 ## 6. Report
 - The `orchestrator:on` table plus a `worker` column (codex, gemini, haiku, sonnet).
-- Quota line, e.g. `Quota: codex 2 runs (227k in) · gemini 3 of 100 runs today`. Take the token numbers from the `totals` of `maestro-run.mjs status` (summed over all runs).
+- Quota line, e.g. `Quota: codex 2 runs (227k in, 220k cached) · gemini 3 of 100 runs today`. Take the token numbers from the `totals` of `maestro-run.mjs status` (summed over all runs).
 - The token line still lists Claude agents.

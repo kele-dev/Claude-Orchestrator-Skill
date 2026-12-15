@@ -110,9 +110,10 @@ function runWorker(bin, args, worker, { cwd, input, timeoutMs, outFile, errFile 
   });
 }
 
-function git(cwd, args, { input, buffer } = {}) {
+function git(cwd, args, { input, buffer, env } = {}) {
   const r = spawnSync('git', args, {
     cwd, windowsHide: true, maxBuffer: 1 << 29, input, encoding: buffer ? 'buffer' : 'utf8',
+    ...(env ? { env: { ...process.env, ...env } } : {}),
   });
   return {
     status: r.error ? -1 : r.status,
@@ -254,7 +255,7 @@ function cmdStatus() {
     }
   }
   // Token totals over every run summary (not only the last 5).
-  const totals = { codex: { runs: 0, input: 0, output: 0 }, gemini: { runs: 0, input: 0, output: 0 }, since: '' };
+  const totals = { codex: { runs: 0, input: 0, cached: 0, output: 0 }, gemini: { runs: 0, input: 0, cached: 0, output: 0 }, since: '' };
   if (existsSync(runsDir)) {
     for (const n of readdirSync(runsDir).sort()) {
       let sm;
@@ -263,6 +264,7 @@ function cmdStatus() {
       if (!t || typeof t !== 'object') continue;
       t.runs += 1;
       t.input += Number(sm.tokens?.input) || 0;
+      t.cached += Number(sm.tokens?.cached) || 0;
       t.output += Number(sm.tokens?.output) || 0;
       if (!totals.since) totals.since = n;
     }
@@ -274,7 +276,7 @@ function cmdStatus() {
 
 function snapshot(main) {
   const sc = git(main, ['stash', 'create']);
-  if (sc.status !== 0) return { base: '', id: '' };
+  if (sc.status !== 0) return { base: '', id: '', error: sc.err.trim().slice(0, 300) };
   const created = sc.out.trim();
   const base = created || 'HEAD';
   const tree = gitOut(main, ['rev-parse', `${base}^{tree}`]);
@@ -285,6 +287,54 @@ function snapshot(main) {
     return `${f}\t${h.status === 0 ? h.out.trim() : 'x'}`;
   });
   return { base: created ? created : gitOut(main, ['rev-parse', 'HEAD']), id: JSON.stringify({ tree, index, untracked }) };
+}
+
+const UNTRACKED_MAX_BYTES = 5 * 1024 * 1024;
+
+// Worktree base = snapshot commit + untracked files (secret-named, oversize, nested repos and non-regular files are skipped unless named in --files).
+// Built on a temp index in runDir so the main index is never touched.
+function buildBase(main, snapBase, files, runDir) {
+  const named = new Set(files.map(cmpKey));
+  const skipped = new Set();
+  const cands = new Set();
+  const untracked = git(main, ['ls-files', '-o', '--exclude-standard', '-z']).out.split('\0').filter(Boolean);
+  for (const p of untracked) {
+    const isNamed = named.has(cmpKey(normPath(p)));
+    if (p.endsWith('/')) { skipped.add(p); continue; }
+    let st = null;
+    try { st = lstatSync(join(main, p)); } catch { /* missing: not a candidate */ }
+    const regular = st !== null && st.isFile();
+    if (isNamed) { cands.add(p); continue; }
+    if (!regular || isSecretPath(p) || st.size > UNTRACKED_MAX_BYTES) skipped.add(p);
+    else cands.add(p);
+  }
+  // Ignored files named in --files.
+  for (const f of files) {
+    let fst = null;
+    try { fst = lstatSync(join(main, f)); } catch { /* missing */ }
+    if (!fst || !fst.isFile()) continue;
+    const ig = git(main, ['--literal-pathspecs', 'ls-files', '-o', '-i', '--exclude-standard', '-z', '--', f]);
+    for (const p of ig.out.split('\0').filter(Boolean)) cands.add(p);
+  }
+  const skippedList = [...skipped].sort();
+  if (cands.size === 0) return { base: snapBase, skipped: skippedList, error: '' };
+
+  const idx = resolve(join(runDir, 'base.index'));
+  const env = { GIT_INDEX_FILE: idx };
+  const fail = (r) => ({ base: '', skipped: skippedList, error: r.err.trim() });
+  try {
+    const rt = git(main, ['read-tree', snapBase], { env });
+    if (rt.status !== 0) return fail(rt);
+    const ad = git(main, ['-c', 'core.safecrlf=false', '--literal-pathspecs', 'add', '-f', '--pathspec-from-file=-', '--pathspec-file-nul'], { input: [...cands].join('\0') + '\0', env });
+    if (ad.status !== 0) return fail(ad);
+    const wt = git(main, ['write-tree'], { env });
+    if (wt.status !== 0) return fail(wt);
+    const ct = git(main, ['-c', 'user.name=maestro', '-c', 'user.email=maestro@localhost', 'commit-tree', wt.out.trim(), '-p', snapBase, '-m', 'maestro base']);
+    if (ct.status !== 0) return fail(ct);
+    return { base: ct.out.trim(), skipped: skippedList, error: '' };
+  } finally {
+    rmSync(idx, { force: true });
+  }
 }
 
 function statusPaths(wt) {
@@ -321,11 +371,14 @@ async function cmdCodex(argv) {
   if (profile !== 'code' && profile !== 'fix') throw new Usage('--profile must be code or fix');
   const files = a.files.split(',').map((f) => normPath(f.trim())).filter(Boolean);
   if (files.length === 0) throw new Usage('--files is empty');
+  for (const p of files) {
+    if (isAbsolute(p) || /^[a-zA-Z]:/.test(p) || p.split('/').includes('..')) throw new Usage(`--files entries must be repo-relative without ..: ${p}`);
+  }
   if (!existsSync(a.brief)) throw new Usage(`brief file not found: ${a.brief}`);
 
   const c = ctx();
   const t0 = Date.now();
-  const base0 = { cmd: 'codex', runId: '', status: '', files: [], extraFiles: [], selfReport: {}, hidden: [], hideFailed: [], tokens: { input: 0, output: 0 }, seconds: 0, error: '', log: '' };
+  const base0 = { cmd: 'codex', runId: '', status: '', files: [], extraFiles: [], selfReport: {}, hidden: [], hideFailed: [], skippedUntracked: [], tokens: { input: 0, cached: 0, output: 0 }, seconds: 0, error: '', log: '' };
   if (!c.cfg.enabled) emit({ ...base0, status: 'DISABLED', error: 'maestro is not enabled for this project' });
   const lb = ledgerBlocked(readLedger(c.home), 'codex', new Date(), 0);
   if (lb.blocked) emit({ ...base0, status: 'QUOTA', error: lb.reason });
@@ -343,11 +396,15 @@ async function cmdCodex(argv) {
   if (git(main, ['rev-parse', '--verify', '-q', 'HEAD']).status !== 0) end('FAIL', 'repository has no commit');
 
   const snap = snapshot(main);
-  if (!snap.base) end('FAIL', 'could not snapshot the working tree');
+  if (!snap.base) end('FAIL', 'could not snapshot the working tree' + (snap.error ? ': ' + snap.error : ''));
+  const built = buildBase(main, snap.base, files, run.dir);
+  sum.skippedUntracked = built.skipped;
+  if (built.error) end('FAIL', 'could not build the worktree base: ' + built.error);
+  const base = built.base;
   const wt = join(c.store, 'maestro', 'wt', shortRunDir(run.runId));
   git(main, ['worktree', 'prune']);
   mkdirSync(dirname(wt), { recursive: true });
-  const add = git(main, ['worktree', 'add', '--detach', wt, snap.base]);
+  const add = git(main, ['worktree', 'add', '--detach', wt, base]);
   if (add.status !== 0) end('FAIL', `git worktree add failed: ${add.err.trim()}`);
   // process.exit in emit skips finally blocks, so removal runs from end().
   cleanup = () => {
@@ -358,6 +415,15 @@ async function cmdCodex(argv) {
       git(main, ['worktree', 'prune']);
     }
   };
+
+  // Fail closed: every --files regular file in main must be in the base.
+  const inBase = new Set(git(main, ['ls-tree', '-r', '-z', '--name-only', base]).out.split('\0').filter(Boolean).map(cmpKey));
+  const missing = files.filter((f) => {
+    let fst = null;
+    try { fst = lstatSync(join(main, f)); } catch { /* missing */ }
+    return fst !== null && fst.isFile() && !inBase.has(cmpKey(f));
+  });
+  if (missing.length) end('FAIL', 'files in --files are not visible to codex: ' + missing.join(', '));
 
   try {
     // Tracked files with secret-style names are removed from the worktree (not the main tree) unless named in --files.
@@ -406,7 +472,7 @@ async function cmdCodex(argv) {
     });
     // Put the hidden files back from the snapshot commit (worktree only; a worker `git add -A` cannot break it) so they never count as changes or enter the patch.
     if (hidden.length) {
-      const rs = git(wt, ['--literal-pathspecs', 'checkout', snap.base, '--pathspec-from-file=-', '--pathspec-file-nul'], { input: hidden.join('\0') + '\0' });
+      const rs = git(wt, ['--literal-pathspecs', 'checkout', base, '--pathspec-from-file=-', '--pathspec-file-nul'], { input: hidden.join('\0') + '\0' });
       if (rs.status !== 0) end('FAIL', `could not restore hidden files: ${rs.err.trim()}`);
     }
     let selfReport = {};
@@ -439,7 +505,7 @@ async function cmdCodex(argv) {
       const np = normPath(p);
       if (seen.has(cmpKey(np))) continue;
       seen.add(cmpKey(np));
-      if (git(wt, ['diff', '--cached', '--quiet', snap.base, '--', p]).status === 0) continue;
+      if (git(wt, ['diff', '--cached', '--quiet', base, '--', p]).status === 0) continue;
       changed.push(np);
     }
     sum.files = changed;
@@ -449,11 +515,11 @@ async function cmdCodex(argv) {
     if (changed.length === 0) end('FAIL', 'codex changed no files', { files: [] });
 
     // Patch.
-    const diff = git(wt, ['diff', '--cached', '--binary', snap.base], { buffer: true });
+    const diff = git(wt, ['diff', '--cached', '--binary', base], { buffer: true });
     const patchFile = join(run.dir, 'patch.diff');
     writeFileSync(patchFile, diff.out);
     if (diff.status !== 0 || diff.out.length === 0) end('FAIL', 'could not build the patch');
-    const bad = rejectedPatchModes(wt, snap.base);
+    const bad = rejectedPatchModes(wt, base);
     if (bad) end('VIOLATION', bad);
 
     const ap = applyPatch({ tree: main, patchFile });
@@ -482,7 +548,7 @@ async function cmdGemini(argv) {
 
   const c = ctx();
   const t0 = Date.now();
-  const base0 = { cmd: 'gemini', runId: '', status: '', model: '', findings: [], skipped: [], tokens: { input: 0, output: 0 }, seconds: 0, error: '', log: '' };
+  const base0 = { cmd: 'gemini', runId: '', status: '', model: '', findings: [], skipped: [], tokens: { input: 0, cached: 0, output: 0 }, seconds: 0, error: '', log: '' };
   if (!c.cfg.enabled) emit({ ...base0, status: 'DISABLED', error: 'maestro is not enabled for this project' });
   const gcfg = c.cfg.gemini;
   const lb = ledgerBlocked(readLedger(c.home), 'gemini', new Date(), gcfg.dailyRuns);
