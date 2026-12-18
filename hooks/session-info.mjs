@@ -11,7 +11,7 @@ const clean = (s) => String(s).replace(/[\u0000-\u001f\u007f`]/g, ' ').replace(/
 const cleanPath = (s) => String(s).replace(/[\u0000-\u001f\u007f`]/g, '?');
 const LESSONS_MAX = 10;
 
-// Reads only the first max bytes of a file (SessionStart runs on every start, resume, clear and compact).
+// Reads only the first max bytes of a file (SessionStart runs on every start, resume, clear, compact and fork).
 function readHead(file, max = 4096) {
   const fd = openSync(file, 'r');
   try {

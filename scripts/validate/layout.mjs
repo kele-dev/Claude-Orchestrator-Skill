@@ -57,8 +57,19 @@ const hooksJson = readJson('hooks/hooks.json');
 if (hooksJson) {
   const starts = Array.isArray(hooksJson.hooks?.SessionStart) ? hooksJson.hooks.SessionStart : [];
   const matchers = new Set(starts.flatMap((h) => String(h?.matcher ?? '').split('|')).map((s) => s.trim()));
-  const missing = ['startup', 'resume', 'clear', 'compact'].filter((m) => !matchers.has(m));
+  const missing = ['startup', 'resume', 'clear', 'compact', 'fork'].filter((m) => !matchers.has(m));
   if (missing.length) err('hooks/hooks.json', `SessionStart matchers missing: ${missing.join(', ')}`);
+  // SubagentStop (ledger) runs only for the plugin's own agents, and for every one of them
+  {
+    const stops = Array.isArray(hooksJson.hooks?.SubagentStop) ? hooksJson.hooks.SubagentStop : [];
+    const m = String(stops[0]?.matcher ?? '');
+    let re = null;
+    try { re = new RegExp(m); } catch { re = null; }
+    const agentNames = fs.readdirSync(path.join(root, 'agents')).filter((f) => f.endsWith('.md')).map((f) => `orchestrator:${f.slice(0, -3)}`);
+    if (!re || m === '' || agentNames.some((a) => !re.test(a)) || ['Explore', 'general-purpose', 'Plan', 'orchestrator:x'].some((a) => re.test(a))) {
+      err('hooks/hooks.json', `SubagentStop matcher must match every orchestrator agent and nothing else, got "${m}"`);
+    }
+  }
 
   for (const [event, entries] of Object.entries(hooksJson.hooks ?? {})) {
     if (!Array.isArray(entries)) continue;

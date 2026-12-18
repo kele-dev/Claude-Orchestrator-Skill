@@ -41,7 +41,7 @@ Gemini never writes files and never gets tools. It receives content on stdin onl
 | DISABLED | codex, gemini | Back to setup (`SKILL.md` step 0). |
 
 ## Secret paths (skipped for Gemini; matched by basename)
-`.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `.npmrc`, `.netrc`, `.pypirc`, `secrets.*`, `credentials*`.
+`.env*` (except `.env.example`, `.env.sample`, `.env.template`, `.env.dist`), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `.npmrc`, `.netrc`, `.pypirc`, `secrets.*`, `credentials*`, `.git-credentials`, `*.tfstate`, `*.tfstate.backup`, `kubeconfig*`, `.kube/config`, `service-account*.json`, `.dockerconfigjson`.
 
 Skipped paths are listed in the summary `skipped` field.
 

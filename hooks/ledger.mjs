@@ -141,13 +141,23 @@ function capFile(file) {
   }
 }
 
+// Multi-word statuses the agents write (agents/*.md); matched as a phrase so "API ERROR" is not cut to "API".
+const PHRASES = ['NEEDS ARCHITECTURE DECISION', 'API ERROR'];
+
+// Status from the text after "STATUS:": a known multi-word phrase, else the first word (upper case).
+function statusOf(rest) {
+  const words = String(rest).toUpperCase().replace(/[^A-Z_]+/g, ' ').trim();
+  for (const p of PHRASES) if (words === p || words.startsWith(p + ' ')) return p;
+  return words.split(' ')[0];
+}
+
 function record(input) {
   const tier = String(input?.agent_type ?? '').replace(/^orchestrator:/, '');
   if (!TIERS.includes(tier)) return;
   const cwd = typeof input?.cwd === 'string' && input.cwd !== '' ? input.cwd : process.cwd();
   const text = typeof input?.last_assistant_message === 'string' ? input.last_assistant_message : lastAssistantText(input?.agent_transcript_path);
-  const ms = [...String(text).matchAll(/^[ \t>*_-]*STATUS[ \t*_]*:[ \t*_]*([A-Za-z_]+)/gim)];
-  const status = ms.length ? ms[ms.length - 1][1].toUpperCase() : '?';
+  const ms = [...String(text).matchAll(/^[ \t>*_-]*STATUS[ \t*_]*:[ \t*_]*([A-Za-z_][^\r\n]*)/gim)];
+  const status = ms.length ? statusOf(ms[ms.length - 1][1]) : '?';
 
   const store = cachedStoreFor(cwd, input?.session_id);
   mkdirSync(store, { recursive: true });
@@ -168,7 +178,8 @@ function record(input) {
   }
 }
 
-// Pass rate per tier from <store>/delegations.jsonl; bad lines and unknown tiers are skipped. "?" (no STATUS found) is unknown, not a failure.
+// Pass rate per tier from <store>/delegations.jsonl; bad lines and unknown tiers are skipped. "?" (no STATUS found) is unknown and
+// "API ERROR" (or a legacy "API" record) is an API error; neither counts as a pass or a failure.
 function stats(dir) {
   if (typeof dir !== 'string' || dir === '') return 'LEDGER: unavailable (no store given)';
   const counts = new Map();
@@ -182,9 +193,11 @@ function stats(dir) {
         continue;
       }
       if (!TIERS.includes(r?.tier)) continue;
-      const c = counts.get(r.tier) ?? { pass: 0, decided: 0, unknown: 0 };
+      const c = counts.get(r.tier) ?? { pass: 0, decided: 0, unknown: 0, api: 0 };
       if (r.status === '?') {
         c.unknown++;
+      } else if (r.status === 'API ERROR' || r.status === 'API') {
+        c.api++;
       } else {
         c.decided++;
         if (r.status === 'SUCCESS' || r.status === 'PASS') c.pass++;
@@ -197,7 +210,7 @@ function stats(dir) {
   const parts = TIERS.filter((t) => counts.has(t)).map((t) => {
     const c = counts.get(t);
     const head = c.decided > 0 ? `${c.pass}/${c.decided} pass` : 'n/a (no pass or fail recorded)';
-    return `${t} ${head}${c.unknown > 0 ? `, ${c.unknown} unknown` : ''}`;
+    return `${t} ${head}${c.unknown > 0 ? `, ${c.unknown} unknown` : ''}${c.api > 0 ? `, ${c.api} api error` : ''}`;
   });
   return parts.length ? `LEDGER: ${parts.join(', ')}` : NONE;
 }

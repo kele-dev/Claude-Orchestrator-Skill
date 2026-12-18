@@ -112,6 +112,12 @@ export async function run(ctx) {
     L('isSecretPath keys/id_rsa', lib.isSecretPath('keys/id_rsa'), true);
     L('isSecretPath a/b/.npmrc', lib.isSecretPath('a/b/.npmrc'), true);
     L('isSecretPath src/env.ts', lib.isSecretPath('src/env.ts'), false);
+    for (const sp of ['.git-credentials', 'infra/terraform.tfstate', 'infra/terraform.tfstate.backup', 'ops/kubeconfig', 'ops/kubeconfig.yaml', 'home/.kube/config', 'gcp/service-account-prod.json', 'Service_Account.json', 'k8s/.dockerconfigjson']) {
+      L(`isSecretPath ${sp}`, lib.isSecretPath(sp), true);
+    }
+    for (const sp of ['.env.example', 'app/.env.sample', '.env.template', 'src/config', 'docs/kube.md', 'service.json']) {
+      L(`isSecretPath ${sp}`, lib.isSecretPath(sp), false);
+    }
     const avail = ['gemini-4-neon-high', 'gemini-4-neon-medium'];
     L('resolveGeminiModel high', lib.resolveGeminiModel({ wanted: '', effort: 'high', available: avail }), 'gemini-4-neon-high');
     L('resolveGeminiModel low falls back to high', lib.resolveGeminiModel({ wanted: '', effort: 'low', available: avail }), 'gemini-4-neon-high');
@@ -221,6 +227,23 @@ export async function run(ctx) {
     R('codex pass working tree', rd('a.txt'), A0 + 'changed by codex\n');
     R('codex pass index unchanged', index(), idx0);
     if (p1.json?.status !== 'PASS') err(RUN, `codex pass: error "${p1.json?.error}", stderr "${p1.stderr.trim().split('\n')[0]}"`);
+
+    // ---- effort: a known level reaches codex as-is; anything else fails before codex runs ----
+    {
+      clearMarker();
+      const aBefore = rd('a.txt');
+      const ok = codex('effort-ok', 'a.txt', { MOCK_MODE: 'pass', MOCK_FILE: 'a.txt' }, ['--effort', 'xhigh']);
+      let seen = [];
+      try { seen = JSON.parse(fs.readFileSync(argvFile, 'utf8')); } catch { /* reported below */ }
+      R('codex effort xhigh status', ok.json?.status, 'PASS');
+      R('codex effort xhigh flag', seen.includes('model_reasoning_effort="xhigh"'), true);
+      fs.writeFileSync(path.join(repo, 'a.txt'), aBefore);
+      clearMarker();
+      const bad = codex('effort-bad', 'a.txt', { MOCK_MODE: 'pass', MOCK_FILE: 'a.txt' }, ['--effort', 'high"\nsandbox_mode="danger-full-access']);
+      R('codex effort injected status', bad.json?.status, 'FAIL');
+      R('codex effort injected error', /effort must be one of/.test(bad.json?.error ?? ''), true);
+      R('codex effort injected no run', calls(), 0);
+    }
 
     // ---- sequential: second task sees the first change ----
     const p2 = codex('pass-b', 'b.txt', { MOCK_MODE: 'pass', MOCK_FILE: 'b.txt', MOCK_ASSERT_FILE: 'a.txt', MOCK_ASSERT_TEXT: 'changed by codex' });

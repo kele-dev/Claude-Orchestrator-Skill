@@ -2,7 +2,7 @@
   "hooks": {
     "SessionStart": [
       {
-        "matcher": "startup|resume|clear|compact",
+        "matcher": "startup|resume|clear|compact|fork",
         "hooks": [
           {
             "type": "command",
@@ -74,6 +74,7 @@
     ],
     "SubagentStop": [
       {
+        "matcher": "^orchestrator:(haiku-coder|sonnet-dev|opus-planner|opus-reviewer)$",
         "hooks": [
           {
             "type": "command",

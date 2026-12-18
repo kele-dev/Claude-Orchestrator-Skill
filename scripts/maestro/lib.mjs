@@ -34,7 +34,15 @@ const SECRET_PATTERNS = [
   /^\.pypirc$/,
   /^secrets\./,
   /^credentials/,
+  /^\.git-credentials$/,
+  /\.tfstate(\.backup)?$/,
+  /^kubeconfig/,
+  /^service[-_]?account.*\.json$/,
+  /^\.dockerconfigjson$/,
 ];
+
+// Committed env templates hold no secrets and help the worker; they stay visible.
+const SECRET_EXEMPT = /^\.env\.(example|sample|template|dist)$/;
 
 const CODEX_LIMIT_RE = /out of credits|usage limit|rate limit|quota|try again (in|at)/i;
 const GEMINI_QUOTA_RE = /429|RESOURCE_EXHAUSTED|quota|rate limit/i;
@@ -202,7 +210,10 @@ export function classifyGemini({ exitCode, result, stderr }) {
 }
 
 export function isSecretPath(p) {
-  const name = String(p).split(/[\\/]/).pop().toLowerCase();
+  const parts = String(p).toLowerCase().split(/[\\/]/);
+  const name = parts.pop();
+  if (SECRET_EXEMPT.test(name)) return false;
+  if (name === 'config' && parts.pop() === '.kube') return true;
   return SECRET_PATTERNS.some((re) => re.test(name));
 }
 
