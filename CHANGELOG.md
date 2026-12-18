@@ -4,7 +4,7 @@ Per-version release notes. The README keeps only the current version's "Baru di"
 
 ## English
 
-### Unreleased
+### 1.16.1
 - Fixed: maestro Codex worktree base includes untracked files (secret-named and over-5 MiB files not named in `--files` are skipped and listed in `skippedUntracked`), and a snapshot failure names the git error.
 - Changed: maestro token summaries count cached input tokens separately (Codex `cached_input_tokens`, Gemini `cache_read_tokens`); `input` still includes them.
 - Fixed: ledger stale-lock takeover renames the stale lock and removes it only when its content and age still match, so a fresh lock is never removed; a lock is released only by its owner, and a writer that does not own the lock skips the cap but still appends.
@@ -134,5 +134,6 @@ Per-version release notes. The README keeps only the current version's "Baru di"
 - Juga di 1.15.1 (perbaikan): long-session pada start dingin hanya menghitung delegasi di 4 MB terakhir transkrip; `trace-tokens` dan `eval-compare` hanya membaca trace di dalam folder hasil (`tracePath` relatif kini dihitung dari folder itu); peringatan tanpa Node menyebut read guard; init dan learn menampilkan baris perintah `verify.sh`, dan `on` menampilkannya ke pengguna dulu bila belum dilaporkan.
 - Baru di 1.15.2: Digest tidak ditampilkan untuk path transkrip yang tidak aman dan baris checkpoint tidak lagi memuat `()` kosong; peringatan sesi panjang memakai bahasa biasa dan langkah resume hanya untuk model; statistik trim melaporkan baris yang tak terbaca; smoke Windows memeriksa PowerShell sekali per run dan menjalankan semua kasus store key dalam satu panggilan PowerShell; workflow eval memvalidasi input sebelum langkah apa pun; dan proposal jalur edit langsung dicatat sebagai dokumen.
 - Baru di 1.16.0: `/orchestrator:maestro` (opsional): Codex menulis kode, Gemini lewat Antigravity CLI membaca dan mereview tanpa akses tool, Claude merencanakan dan memverifikasi; hemat kuota Claude dengan memakai langganan ChatGPT dan Gemini.
+- Baru di 1.16.1: perbaikan setelah review: panggilan Skill `orchestrator:off` dari model (ditolak Claude Code) tidak lagi mematikan guard edit dan read, hanya `/orchestrator:off` dari pengguna; ledger membaca status multi-kata (`API ERROR` tidak dihitung gagal); hook SessionStart juga berjalan untuk sesi fork; maestro menolak effort Codex yang tidak valid sebelum Codex jalan, basis worktree Codex ikut memuat file untracked, dan lebih banyak file rahasia disembunyikan dari Codex; log debug pindah ke direktori state privat dan berganti file di 256 KB; perbaikan kunci ledger, eval-compare, otel-export dan writeAtomic; env var kini ada di `docs/configuration.md`.
 - Belum dirilis, diperbaiki: basis worktree Codex maestro menyertakan file untracked (file bernama rahasia dan file di atas 5 MiB yang tidak disebut di `--files` dilewati dan dicatat di `skippedUntracked`), dan kegagalan snapshot menyebut error git-nya.
 - Belum dirilis, diubah: ringkasan token maestro menghitung token input yang di-cache secara terpisah (Codex `cached_input_tokens`, Gemini `cache_read_tokens`); `input` tetap mencakupnya.
