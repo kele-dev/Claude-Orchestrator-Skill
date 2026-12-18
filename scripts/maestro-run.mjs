@@ -24,6 +24,9 @@ const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,40}$/;
 
 class Usage extends Error {}
 
+// Reasoning levels accepted for Codex model_reasoning_effort.
+const CODEX_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh']);
+
 function emit(summary, code = 0) {
   writeSync(1, JSON.stringify(summary) + '\n');
   process.exit(code);
@@ -380,6 +383,10 @@ async function cmdCodex(argv) {
   const t0 = Date.now();
   const base0 = { cmd: 'codex', runId: '', status: '', files: [], extraFiles: [], selfReport: {}, hidden: [], hideFailed: [], skippedUntracked: [], tokens: { input: 0, cached: 0, output: 0 }, seconds: 0, error: '', log: '' };
   if (!c.cfg.enabled) emit({ ...base0, status: 'DISABLED', error: 'maestro is not enabled for this project' });
+  // The effort goes into a Codex -c TOML value, so only plain known levels pass (flag, profile or config).
+  const prof = c.cfg.profiles[profile] || {};
+  const effort = a.effort || prof.effort || c.cfg.codex.effort;
+  if (!CODEX_EFFORTS.has(effort)) emit({ ...base0, status: 'FAIL', error: `effort must be one of ${[...CODEX_EFFORTS].join(', ')}, got ${JSON.stringify(String(effort)).slice(0, 40)}` });
   const lb = ledgerBlocked(readLedger(c.home), 'codex', new Date(), 0);
   if (lb.blocked) emit({ ...base0, status: 'QUOTA', error: lb.reason });
 
@@ -438,8 +445,6 @@ async function cmdCodex(argv) {
     sum.hideFailed = hideFailed;
     const bin = resolveBin('MAESTRO_CODEX_BIN', 'codex');
     if (bin.error) end('FAIL', `codex: ${bin.error}`);
-    const prof = c.cfg.profiles[profile] || {};
-    const effort = a.effort || prof.effort || c.cfg.codex.effort;
     const model = a.model || prof.model || c.cfg.codex.model || '';
     const footer = [
       '', '---', 'Rules for this task:',

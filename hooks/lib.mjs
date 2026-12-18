@@ -9,14 +9,17 @@ import { dirname, join } from 'node:path';
 export const fmt = (e) => process.env.ORCH_DEBUG === '2' ? String(e?.stack ?? e) : `${e?.name ?? 'Error'}: ${String(e?.message ?? e).replace(/"[^"]*"/g, '"…"').slice(0, 200)}`;
 
 // Debug printer for one hook: only when ORCH_DEBUG is 1 or 2. Writes the redacted line to stderr (not shown in chat on exit 0)
-// and appends it to <tmpdir>/orchestrator-debug.log; at 256 KB the file moves to orchestrator-debug.log.1 and a new one starts; a symlink at the log path is never written.
+// and appends it to orchestrator-debug.log in the private state dir (stateDir: 0700, owner-checked), never the shared temp dir;
+// at 256 KB the file moves to orchestrator-debug.log.1 and a new one starts; a symlink at the log path is never written; no usable state dir, no file.
 export const DEBUG_LOG_MAX = 256 * 1024;
 export const makeDbg = (name) => (e) => {
   if (process.env.ORCH_DEBUG !== '1' && process.env.ORCH_DEBUG !== '2') return;
   const line = `orchestrator ${name}: ${fmt(e)}\n`;
   process.stderr.write(line);
   try {
-    const file = join(tmpdir(), 'orchestrator-debug.log');
+    const dir = resolveStateDir(null);
+    if (dir === null) return;
+    const file = join(dir, 'orchestrator-debug.log');
     let st = null;
     try { st = lstatSync(file); } catch (err) { if (err.code !== 'ENOENT') return; }
     if (st && !st.isFile()) return;
@@ -32,6 +35,11 @@ const stateDbg = makeDbg('state-dir');
 // State dir for markers: ORCH_STATE_DIR when set, else a per-user dir under tmpdir. Returns null (fail open) when the dir cannot be used.
 // The ownership/symlink safety check applies to the default per-user dir only; an explicit ORCH_STATE_DIR is trusted as the user's choice.
 export function stateDir() {
+  return resolveStateDir(stateDbg);
+}
+
+// stateDir without the debug report when report is null (the debug log itself uses this, so a bad dir cannot recurse).
+function resolveStateDir(report) {
   const explicit = process.env.ORCH_STATE_DIR;
   const tag = String(process.getuid?.() ?? userInfo().username).replace(/[^A-Za-z0-9_-]/g, '');
   const dir = explicit || join(tmpdir(), `orchestrator-${tag}`);
@@ -40,12 +48,12 @@ export function stateDir() {
     if (!explicit && process.platform !== 'win32') {
       const st = lstatSync(dir);
       if (!st.isDirectory() || st.isSymbolicLink() || (process.getuid && st.uid !== process.getuid())) {
-        stateDbg(new Error('unsafe state dir ' + dir));
+        if (report) report(new Error('unsafe state dir ' + dir));
         return null;
       }
     }
   } catch (e) {
-    stateDbg(e);
+    if (report) report(e);
     return null;
   }
   return dir;
@@ -191,12 +199,11 @@ function modeOf(entry) {
     const m = /<command-name>\/orchestrator:(on|off|team|autopilot)<\/command-name>/.exec(s);
     return m ? m[1] : null;
   }
+  // Model Skill calls count only for "on": off, team and autopilot set disable-model-invocation, so Claude Code rejects a
+  // model call to them, yet the tool_use still lands in the transcript. Counting a rejected off call would turn the guards off.
   if (entry?.type === 'assistant' && Array.isArray(content)) {
     for (const p of content) {
-      if (p?.type === 'tool_use' && p.name === 'Skill' && typeof p.input?.skill === 'string') {
-        const m = /^orchestrator:(on|off|team|autopilot)$/.exec(p.input.skill);
-        if (m) return m[1];
-      }
+      if (p?.type === 'tool_use' && p.name === 'Skill' && p.input?.skill === 'orchestrator:on') return 'on';
     }
   }
   return null;

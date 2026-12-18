@@ -14,6 +14,13 @@ Per-version release notes. The README keeps only the current version's "Baru di"
 - Fixed: otel-export ends a tool span whose result has no timestamp at the last earlier timestamp, not at the transcript end.
 - Fixed: writeAtomic uses a unique temp name per call, so a stale temp file no longer blocks a write.
 - Fixed: the debug log moves to `orchestrator-debug.log.1` at 256 KB and a new log starts (it no longer stops); a symlink at the log path is never written.
+- Fixed: a model Skill call to `orchestrator:off` (rejected by Claude Code, but still in the transcript) no longer turns the edit and read guards off; only the user's `/orchestrator:off` does. The edit guard's deny message now says that only the user can turn it off.
+- Fixed: the delegation ledger reads multi-word statuses (`API ERROR`, `NEEDS ARCHITECTURE DECISION`); `API ERROR` is shown as `api error` and is not counted as a failure; `opus-reviewer` and `opus-planner` now end with a `STATUS:` line.
+- Fixed: SessionStart hooks also run for forked sessions (`fork` matcher); the ledger's SubagentStop hook runs only for the plugin's four agents.
+- Fixed: maestro rejects a Codex effort other than low, medium, high or xhigh with FAIL before Codex starts.
+- Changed: the debug log is written to the private state dir (`ORCH_STATE_DIR`, default `<tmpdir>/orchestrator-<uid>/`) instead of the shared temp dir.
+- Changed: maestro hides `.git-credentials`, `*.tfstate`, `kubeconfig*`, `.kube/config`, `service-account*.json` and `.dockerconfigjson` from Codex, and no longer hides `.env.example`, `.env.sample`, `.env.template` and `.env.dist`.
+- Docs: environment variables moved to `docs/configuration.md`; the Ringkasan lists `/orchestrator:maestro` on its own line.
 
 ### 1.16.0
 - New: `/orchestrator:maestro` (user-invoked, opt-in per project with `setup`, `on`, `off` and `status`): Codex CLI writes code in a temporary git worktree, and the patch is applied only after path, snapshot and conflict checks; Antigravity CLI (Gemini) reviews with every tool denied; Claude plans and verifies. A quota ledger tracks use, and any non-PASS status falls back to the Claude ladder.

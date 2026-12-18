@@ -18,3 +18,4 @@ PRD review (asked to assess a PRD, no diff yet): check instead that each task is
 
 Output at most 5 findings, ordered by risk. Each finding: the problem, evidence (file:line), concrete fix.
 If there are no findings, write "PASS" and state what has not been verified.
+End with one last line: `STATUS: PASS` (no findings), `STATUS: FINDINGS`, or `STATUS: API ERROR` (a tool or model error stopped the review, not a code problem).

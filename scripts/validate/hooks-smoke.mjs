@@ -207,7 +207,14 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
     const onSkill = { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Skill', input: { skill: 'orchestrator:on' } }] } };
     const reminderOff = { type: 'user', message: { content: [{ type: 'text', text: '<system-reminder>x</system-reminder><command-message>orchestrator:off</command-message><command-name>/orchestrator:off</command-name>' }] } };
     const plainMention = { type: 'user', message: { content: 'please run /orchestrator:off later' } };
+    // A model Skill call to off/team/autopilot is rejected by Claude Code (disable-model-invocation) but still lands in the transcript.
+    const offSkill = { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'toolu_off', name: 'Skill', input: { skill: 'orchestrator:off' } }] } };
+    const offSkillRejected = { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_off', is_error: true, content: 'Skill orchestrator:off cannot be used with Skill tool due to disable-model-invocation' }] } };
+    const autopilotSkill = { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Skill', input: { skill: 'orchestrator:autopilot' } }] } };
     const tCases = [
+      ['guard transcript model Skill off (rejected) denied', writeT('skill-off.jsonl', [offSkill, offSkillRejected]), true],
+      ['guard transcript Skill on then model Skill off denied', writeT('on-skill-off.jsonl', [onSkill, offSkill, offSkillRejected]), true],
+      ['guard transcript user off then model Skill autopilot allowed', writeT('off-skill-autopilot.jsonl', [offEntry, autopilotSkill]), false],
       ['guard transcript off allowed', writeT('off.jsonl', [offEntry]), false],
       ['guard transcript off then on via Skill denied', writeT('off-on.jsonl', [offEntry, onSkill]), true],
       ['guard transcript reminder-prefixed off allowed', writeT('reminder-off.jsonl', [reminderOff]), false],
@@ -444,13 +451,23 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
   }
 
   {
-    // IC-050: ORCH_DEBUG=1 also appends a redacted line to <tmpdir>/orchestrator-debug.log (hook prefix, no stdin content)
+    // IC-050: ORCH_DEBUG=1 also appends a redacted line to <state dir>/orchestrator-debug.log (hook prefix, no stdin content);
+    // the log is in the private state dir (ORCH_STATE_DIR, else <tmpdir>/orchestrator-<uid>), never in the shared temp dir itself
     const dtmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-dbglog-'));
-    const dl = rawHook('long-session.mjs', { ORCH_DEBUG: '1', TMPDIR: dtmp, TMP: dtmp, TEMP: dtmp });
+    const dstate = path.join(dtmp, 'state');
+    const dl = rawHook('long-session.mjs', { ORCH_DEBUG: '1', ORCH_STATE_DIR: dstate, TMPDIR: dtmp, TMP: dtmp, TEMP: dtmp });
     let logText = null;
-    try { logText = fs.readFileSync(path.join(dtmp, 'orchestrator-debug.log'), 'utf8'); } catch { /* reported below */ }
-    if (dl.status !== 0 || logText === null) err('hooks/lib.mjs', 'smoke "debug log": expected exit 0 and <tmpdir>/orchestrator-debug.log');
+    try { logText = fs.readFileSync(path.join(dstate, 'orchestrator-debug.log'), 'utf8'); } catch { /* reported below */ }
+    if (dl.status !== 0 || logText === null) err('hooks/lib.mjs', 'smoke "debug log": expected exit 0 and <ORCH_STATE_DIR>/orchestrator-debug.log');
     else if (!logText.startsWith('orchestrator long-session:') || logText.includes('xxxxxxxx')) err('hooks/lib.mjs', 'smoke "debug log": expected the hook prefix and no stdin content');
+    if (fs.existsSync(path.join(dtmp, 'orchestrator-debug.log'))) err('hooks/lib.mjs', 'smoke "debug log": expected no log in the shared temp dir');
+    if (process.platform !== 'win32') {
+      // default state dir: <tmpdir>/orchestrator-<uid>
+      const dd = rawHook('long-session.mjs', { ORCH_DEBUG: '1', ORCH_STATE_DIR: '', TMPDIR: dtmp, TMP: dtmp, TEMP: dtmp });
+      const tag = String(process.getuid?.() ?? os.userInfo().username).replace(/[^A-Za-z0-9_-]/g, '');
+      const want = path.join(dtmp, `orchestrator-${tag}`, 'orchestrator-debug.log');
+      if (dd.status !== 0 || !fs.existsSync(want) || fs.existsSync(path.join(dtmp, 'orchestrator-debug.log'))) err('hooks/lib.mjs', 'smoke "debug log default dir": expected the log in <tmpdir>/orchestrator-<uid>/ only');
+    }
     fs.rmSync(dtmp, { recursive: true, force: true });
   }
 
@@ -458,7 +475,7 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
     // IC-120: at the 256 KB cap the debug log moves to orchestrator-debug.log.1 and a new log starts; a symlink at the log path is never written
     const rtmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-dbgrot-'));
     fs.writeFileSync(path.join(rtmp, 'orchestrator-debug.log'), 'x'.repeat(256 * 1024));
-    const rl = rawHook('long-session.mjs', { ORCH_DEBUG: '1', TMPDIR: rtmp, TMP: rtmp, TEMP: rtmp });
+    const rl = rawHook('long-session.mjs', { ORCH_DEBUG: '1', ORCH_STATE_DIR: rtmp, TMPDIR: rtmp, TMP: rtmp, TEMP: rtmp });
     let rotText = null;
     try { rotText = fs.readFileSync(path.join(rtmp, 'orchestrator-debug.log'), 'utf8'); } catch { /* reported below */ }
     const rotSize = fs.existsSync(path.join(rtmp, 'orchestrator-debug.log.1')) ? fs.statSync(path.join(rtmp, 'orchestrator-debug.log.1')).size : -1;
@@ -472,11 +489,11 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
       const missing = path.join(stmp, 'missing.txt');
       fs.writeFileSync(victim, 'keep');
       fs.symlinkSync(victim, path.join(stmp, 'orchestrator-debug.log'));
-      rawHook('long-session.mjs', { ORCH_DEBUG: '1', TMPDIR: stmp, TMP: stmp, TEMP: stmp });
+      rawHook('long-session.mjs', { ORCH_DEBUG: '1', ORCH_STATE_DIR: stmp, TMPDIR: stmp, TMP: stmp, TEMP: stmp });
       if (fs.readFileSync(victim, 'utf8') !== 'keep') err('hooks/lib.mjs', 'smoke "debug log symlink": expected the symlink target unchanged');
       fs.rmSync(path.join(stmp, 'orchestrator-debug.log'), { force: true });
       fs.symlinkSync(missing, path.join(stmp, 'orchestrator-debug.log'));
-      rawHook('long-session.mjs', { ORCH_DEBUG: '1', TMPDIR: stmp, TMP: stmp, TEMP: stmp });
+      rawHook('long-session.mjs', { ORCH_DEBUG: '1', ORCH_STATE_DIR: stmp, TMPDIR: stmp, TMP: stmp, TEMP: stmp });
       if (fs.existsSync(missing)) err('hooks/lib.mjs', 'smoke "debug log dangling symlink": expected the missing target to stay absent');
     } catch (e) {
       if (e?.code !== 'EPERM' && e?.code !== 'EACCES') throw e;
@@ -505,6 +522,10 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
       if (denies(rd(big, { session_id: sid2 }, {}, { limit: 50 }))) err('hooks/guard-read.mjs', 'smoke "read with limit": expected allow');
       if (denies(rd(big, { session_id: sid2 }, { ORCH_READ_GUARD: 'off' }))) err('hooks/guard-read.mjs', 'smoke "read ORCH_READ_GUARD=off": expected allow');
       if (!denies(rd(big, { session_id: sid2 }))) err('hooks/guard-read.mjs', 'smoke "read big other session": expected deny');
+      // A rejected model Skill call to orchestrator:off must not turn the read guard off
+      const skillOffT = path.join(rdir, 'skill-off.jsonl');
+      fs.writeFileSync(skillOffT, JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Skill', input: { skill: 'orchestrator:off' } }] } }) + '\n');
+      if (!denies(rd(big, { session_id: sid + '-skilloff', transcript_path: skillOffT }))) err('hooks/guard-read.mjs', 'smoke "read after model Skill off": expected deny');
       // IC-141: line counting applies to every file over 2000 bytes, so a small many-line file (5 KB, 2500 lines) is denied and 1500 lines pass
       const manyLines = path.join(rdir, 'many.txt');
       const fewLines = path.join(rdir, 'few.txt');
@@ -575,6 +596,8 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
         ['  STATUS: FAILED', 'FAILED'],
         ['the status is fine, all good', '?'],
         ['Status of work: ok', '?'],
+        ['STATUS: API ERROR (rate limited)', 'API ERROR'],
+        ['STATUS: FAILED - tests broke', 'FAILED'],
       ];
       for (const [msg, want] of lenient) {
         runHook('ledger.mjs', payload({ agent_type: 'orchestrator:haiku-coder', agent_id: 'a4', last_assistant_message: msg }), homeEnv);
@@ -582,8 +605,21 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
         if (got !== want) err('hooks/ledger.mjs', `smoke "lenient STATUS": ${JSON.stringify(msg)} expected ${want}, got ${got}`);
       }
 
+      // multi-word statuses (sonnet-dev, opus-reviewer, opus-planner): the whole phrase is kept
+      for (const [tier, msg, want] of [
+        ['sonnet-dev', 'STATUS: NEEDS ARCHITECTURE DECISION\nwhy: x', 'NEEDS ARCHITECTURE DECISION'],
+        ['opus-reviewer', '1. finding\nSTATUS: PASS', 'PASS'],
+        ['opus-planner', '# PRD\n**STATUS:** SUCCESS', 'SUCCESS'],
+      ]) {
+        runHook('ledger.mjs', payload({ agent_type: `orchestrator:${tier}`, agent_id: 'a5', last_assistant_message: msg }), homeEnv);
+        const got = JSON.parse(ledgerLines().at(-1)).status;
+        if (got !== want) err('hooks/ledger.mjs', `smoke "phrase STATUS": ${tier} ${JSON.stringify(msg)} expected ${want}, got ${got}`);
+      }
+
+      // API ERROR (and legacy "API" records) is neither a pass nor a failure
       const stats = spawnSync(process.execPath, [path.join(root, 'hooks', 'ledger.mjs'), '--stats', store], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
-      if (stats.stdout.trim() !== 'LEDGER: haiku-coder 3/5 pass, 2 unknown, sonnet-dev n/a (no pass or fail recorded), 1 unknown') err('hooks/ledger.mjs', `smoke "stats": unexpected output "${stats.stdout.trim()}"`);
+      const wantStats = 'LEDGER: haiku-coder 3/6 pass, 2 unknown, 1 api error, sonnet-dev 0/1 pass, 1 unknown, opus-planner 1/1 pass, opus-reviewer 1/1 pass';
+      if (stats.stdout.trim() !== wantStats) err('hooks/ledger.mjs', `smoke "stats": unexpected output "${stats.stdout.trim()}"`);
       // lock: none left after runs; a stale lock is removed; capping rewrites atomically and keeps the new record
       const lockFile = path.join(store, 'delegations.lock');
       if (fs.existsSync(lockFile)) err('hooks/ledger.mjs', 'smoke "ledger lock": delegations.lock remains after a run');

@@ -14,4 +14,4 @@ For a PRD, output it in this structure, ready for haiku briefs: goal, non-goals,
 
 For a diagnosis, output: root cause, evidence (file:line), and the rewritten brief.
 
-Limit command output (`2>&1 | tail -n 30`, or error/summary filters) and judge from summary lines. Output only the PRD or the diagnosis, with no preamble.
+Limit command output (`2>&1 | tail -n 30`, or error/summary filters) and judge from summary lines. Output only the PRD or the diagnosis, with no preamble, then one last line: `STATUS: SUCCESS` (PRD or diagnosis complete), `STATUS: FAILED` (could not produce it), or `STATUS: API ERROR` (a tool or model error stopped you, not a design problem).

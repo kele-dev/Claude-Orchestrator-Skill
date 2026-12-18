@@ -15,7 +15,7 @@ readStdin((raw) => {
     if (shouldDeny(input)) {
       const target = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
       const streak = bumpDenyStreak(input);
-      let reason = `orchestrator: the main session must not edit ${target} (project file). Delegate this change to orchestrator:haiku-coder. docs/prd/ is writable: the main session may Write/Edit PRD files there itself (e.g. a PRD from orchestrator:opus-planner). /orchestrator:off disables this guard. Set ORCH_GUARD=off to bypass. Explain this to the user in their language.`;
+      let reason = `orchestrator: the main session must not edit ${target} (project file). Delegate this change to orchestrator:haiku-coder. docs/prd/ is writable: the main session may Write/Edit PRD files there itself (e.g. a PRD from orchestrator:opus-planner). Only the user can turn this guard off, by typing /orchestrator:off (the model cannot call it) or setting ORCH_GUARD=off. Explain this to the user in their language.`;
       if (streak >= DENY_STREAK) reason += ` This is denial ${streak} in a row: stop retrying edits; delegate the change to orchestrator:haiku-coder or ask the user how to proceed.`;
       process.stdout.write(JSON.stringify({
         hookSpecificOutput: {
