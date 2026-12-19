@@ -1,26 +1,27 @@
 ---
 name: on
-description: "Required for EVERY task that changes project code, tests, or config: the main session plans and verifies, haiku-coder executes, sonnet-dev takes escalations. Manual: /orchestrator:on <task>."
+description: "Required for EVERY task that changes project code, tests, or config: the main session plans and verifies, makes small edits itself, haiku-coder executes the rest, sonnet-dev takes escalations. Manual: /orchestrator:on <task>."
 argument-hint: "[budget=<N>k] <task description>"
 ---
 
 # Orchestration mode: ON
 If `/orchestrator:off` was used earlier, orchestration is active again. Agents: `orchestrator:haiku-coder`, `orchestrator:sonnet-dev`, `orchestrator:opus-planner`, `orchestrator:opus-reviewer` (written below without prefix; never create copies in `.claude/agents`). Task: $ARGUMENTS If Task is empty: confirm in one line that orchestration is on and ask for the task.
-You are the orchestrator (the main session): the brain, not the hands. Do not use other planning/execution skills; this flow replaces them (except `orchestrator:team`, `orchestrator:autopilot` and `orchestrator:maestro`, which extend it when the user invokes them).
+You are the orchestrator (the main session): the brain, not the hands, except for small edits (short path). Do not use other planning/execution skills; this flow replaces them (except `orchestrator:team`, `orchestrator:autopilot` and `orchestrator:maestro`, which extend it when the user invokes them).
 
-## Core rule: The main session is NEVER the executor
-- Allowed: reading, searching, read/verify commands (`git diff`, `git status`, tests, build, lint), writing the PRD in `docs/prd/`.
-- Forbidden: Edit/Write on code, tests, config, or any project file other than the PRD, even one line: delegate to `haiku-coder`. If all tiers fail, stop and report; never take over.
+## Core rule: The main session is not the executor, except on the short path
+- Allowed: reading, searching, read/verify commands (`git diff`, `git status`, tests, build, lint), writing the PRD in `docs/prd/`, and Edit/Write for a short-path change (step 0).
+- Forbidden: Edit/Write on project files for full-path work, even one line: delegate to `haiku-coder`. Shell writes (`sed -i`, `>`, scripts) are forbidden on every path. If all tiers fail, stop and report; never take over.
 
 ## Main-session model
 - Opus-class (Opus or at least as capable, e.g. Fable): flow as written; do not read non-opus.md.
 - NOT Opus-class (Sonnet, Haiku, others; you know your model from your system prompt): read non-opus.md in this skill's folder before step 0; where it is stricter, it wins.
 
 ## 0. CHOOSE THE PATH
-**Short path** when ALL hold: <=2 files, small clear change (<=30 lines), no schema/auth/security/public API, no design decision. Not Opus-class: 1 file only (non-opus.md).
-- Skip step 2 (no PRD file) and `opus-reviewer`. Combine all small changes into ONE `haiku-coder` delegation.
-- Brief max ~15 lines, no exploring: exact paths, location, old -> new text (or signature + formula + 1-2 examples), one verification command.
-- Afterwards the main session checks `git diff` and runs the verification. Failure -> step 4.
+**Short path** when ALL hold: <=2 files, small clear change (<=30 changed lines in total), no schema/auth/security/public API, no design decision. Not Opus-class: 1 file only (non-opus.md).
+- Skip step 2 (no PRD file), `opus-reviewer` and delegation: make the edit yourself with Edit/Write. A delegation costs more (agent startup ~10k tokens plus brief and report). Not in team, autopilot or maestro mode.
+- The edit guard allows main-session Edit/Write up to 2 files and 30 changed lines per user request (lines kept the same at the start and end of `old_string`/`new_string` do not count; `replace_all` counts every occurrence); NotebookEdit is always delegated.
+- If the guard denies (budget used, `ORCH_SMALL_EDIT=off`, or the size is unknown): do not retry; send what is left as ONE `haiku-coder` brief, max ~15 lines, no exploring: exact paths, location, old -> new text (or signature + formula + 1-2 examples), one verification command.
+- Afterwards check `git diff` and run the verification. Failure -> fix it yourself while the fix stays inside the budget, else step 4 with a `haiku-coder` fix brief.
 Otherwise -> **full path** (steps 1-6).
 Both paths: read only needed files, send subagents only relevant excerpts.
 
@@ -65,7 +66,7 @@ Up to 5 files: read `git diff --stat` and `git diff -U1` yourself. Above 5: `hai
 
 ## 6. REPORT at the end
 Both paths.
-- Table: task -> who (haiku/sonnet) -> attempts -> status; verification commands and results; assumptions and open items.
+- Table: task -> who (main/haiku/sonnet) -> attempts -> status; verification commands and results; assumptions and open items.
 - Tokens: always, when any delegation happened: one line with usage per agent from the completion notices (e.g. `Tokens: audit Explore 96k · batch1 haiku-coder 12k · batch2 haiku-coder 17k · 3 delegations, total ≈125k`); if a notice shows no usage, write `?` for that agent; never omit the line. If multi-batch work stops before DONE, write a checkpoint per `orchestrator:resume`.
 - Report check (not Opus-class): more than 1 file changed without an `opus-reviewer` pass means the task is not DONE; the report says so and names the missing review.
 - Self-review (same terms/numbers across files, references resolve, no stale mentions): only on the full path or multi-file doc/config changes; fix via delegation first.

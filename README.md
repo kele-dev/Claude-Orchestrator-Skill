@@ -2,7 +2,7 @@
 
 Bahasa Indonesia: plugin ini membalas dalam bahasa pengguna. Lihat [ringkasan](#ringkasan-bahasa-indonesia).
 
-Claude Code plugin for token-saving orchestration: the main session (any model; Opus-class recommended) thinks and writes the PRD, `haiku-coder` executes, and `sonnet-dev` handles escalation. The main session never edits code itself.
+Claude Code plugin for token-saving orchestration: the main session (any model; Opus-class recommended) thinks and writes the PRD, `haiku-coder` executes, and `sonnet-dev` handles escalation. The main session makes only small edits itself (at most 2 files and 30 changed lines per request) and delegates everything else.
 Runs on Windows, macOS, and Linux.
 
 ## Installation
@@ -59,7 +59,8 @@ Orchestration mode is active automatically in every session. Manual commands:
 ### Token-saving defaults
 - Concise answers: no preamble, no restated plan, tables or bullets; detail only when you ask.
 - Test/build output is trimmed before it reaches the main session; large suites are run by Haiku, which reports only PASS/FAIL and the first error.
-- The main session dictates exact text only for small edits; for long content it writes a spec and the executor writes the file.
+- Small edits are made by the main session itself, with no subagent startup, brief or report: at most 2 files and 30 changed lines per request, outside team and autopilot mode. Larger work is delegated as before. For a 2-file rename (`plain-edit-ablation`, plugin 1.11.0-dev) the delegated run used 172k tokens and the run without the plugin 51k; the direct-edit run is not measured yet.
+- The main session dictates exact text only for small edits it delegates; for long content it writes a spec and the executor writes the file.
 - One self-review pass before reporting on full-path or multi-file doc/config work, so you need fewer review rounds.
 - A `learned-map` lesson (max 20 lines) remembers the project layout and commands, so new sessions skip re-exploring.
 - Claude suggests a new session or `/compact` when you switch to an unrelated task.
@@ -79,7 +80,7 @@ Orchestration mode is active automatically in every session. Manual commands:
 
 - Session info: SessionStart prints the project store path, a one-line index of saved lessons (at most 10, then a "+N more" count), the 5 newest checkpoints, and a note when legacy files exist, so Claude needs no extra tool calls to find them. Needs Node 18+; without Node the skills compute the path themselves.
 - Output trim: Bash/PowerShell output is trimmed only when it is over 80 lines AND over 4000 chars. It keeps the first 3 lines (10 when any output line looks like an error), up to 10 error/failure lines, and the last 30 lines before the model sees it. `git diff/show`, `cat`, `jq`, `Get-Content`, `type`, and JSON output are not line-trimmed (a ~26k-char cap still applies to everything). Read, list and search commands at the start of a statement (`ls`, `find`, `git ls-files`, `grep`, `rg`, `head`, `tail`, `sed -n`, `wc`, `Get-ChildItem`, `Select-String`) are line-trimmed only above 300 lines. Output of a command that exits non-zero is not trimmed (Claude Code reports it through PostToolUseFailure, which cannot replace output); pipe long test output through `tail`. Add `# notrim` to a command, or set env `ORCH_NO_TRIM=1`, for full output; `ORCH_TRIM_TAIL` and `ORCH_TRIM_ERRORS` tune the kept lines ([configuration](docs/configuration.md)).
-- Edit guard: the main session cannot Edit/Write project files (except `docs/prd/`); subagents can. Turn it off with `/orchestrator:off` or env `ORCH_GUARD=off`.
+- Edit guard: the main session cannot Edit/Write project files (except `docs/prd/`) beyond a small-edit budget of 2 files and 30 changed lines per user request; subagents can. The budget starts again at every user prompt, does not apply in team or autopilot mode, and never covers NotebookEdit. Tune it with `ORCH_SMALL_FILES` and `ORCH_SMALL_LINES`; `ORCH_SMALL_EDIT=off` restores the old rule (every main-session edit is denied). Turn the whole guard off with `/orchestrator:off` or env `ORCH_GUARD=off`.
 - Guard limits: the edit guard keeps orchestration discipline; it is not a security boundary. It checks only Edit/Write/NotebookEdit (shell writes such as `sed -i` or `>` are not checked), any subagent may edit, and `/orchestrator:off` is user-only (the skill sets `disable-model-invocation: true`). Subagents are not guarded at all: executors (haiku-coder, sonnet-dev) can edit and run any shell command by design, and the read-only agents (opus-planner, opus-reviewer) keep Bash for git and test commands, limited only by their instructions.
 - Security reports: see [SECURITY.md](SECURITY.md).
 - Debugging: hooks fail open and print nothing on errors. Set env `ORCH_DEBUG=1` to write swallowed errors to stderr and to `orchestrator-debug.log` in the hooks' private state dir (`ORCH_STATE_DIR`), because hook stderr on exit 0 is not shown in chat; `ORCH_DEBUG=2` prints full stacks (may include input, do not paste publicly). `ORCH_STALE_DAYS` (default 14) sets when lessons and checkpoints are marked stale.
@@ -135,7 +136,7 @@ If you previously installed via `install.ps1`, delete `haiku-coder.md`, `sonnet-
 - `/orchestrator:status` - ringkasan read-only: mode, versi, guard, store, lessons, checkpoint
 - `/orchestrator:help` - daftar singkat perintah, kill switch, dan lokasi dokumen
 - `budget=<N>k` - batas token untuk semua delegasi
-- Edit guard: sesi utama tidak bisa Edit/Write file proyek kecuali `docs/prd/`; subagent boleh; matikan dengan `/orchestrator:off` atau env `ORCH_GUARD=off`.
+- Edit guard: sesi utama hanya boleh Edit/Write langsung untuk edit kecil, maks 2 file dan 30 baris berubah per permintaan (bukan di mode team/autopilot, tidak untuk NotebookEdit); selebihnya ditolak kecuali `docs/prd/`; subagent boleh; batas diatur dengan `ORCH_SMALL_FILES` dan `ORCH_SMALL_LINES`; `ORCH_SMALL_EDIT=off` membuat edit kecil juga didelegasikan; matikan seluruh guard dengan `/orchestrator:off` atau env `ORCH_GUARD=off`.
 - Batas guard: guard menjaga disiplin orkestrasi, bukan batas keamanan; hanya Edit/Write/NotebookEdit yang dicek, penulisan lewat shell tidak dicek.
 - `commit=batch` (team/autopilot): satu commit lokal per wave/batch yang lulus, tidak pernah di-push.
 - Lokasi data: lessons, checkpoint dan `verify.sh` disimpan per project di `~/.claude/orchestrator/<project-key>/`, dipakai bersama semua worktree, tidak pernah di-commit.
@@ -147,7 +148,7 @@ If you previously installed via `install.ps1`, delete `haiku-coder.md`, `sonnet-
 - Read guard (`guard-read`): Read sesi utama tanpa `offset`/`limit` untuk file di atas 2000 baris atau 100 KB ditolak sekali per file per sesi (gunakan `offset`/`limit`, Grep, atau agent Explore); Read yang sama diulang diizinkan; subagent tidak terpengaruh; matikan dengan `ORCH_READ_GUARD=off`
 - Claude akan menyarankan team/autopilot kalau tugasnya cocok, tapi default tetap `on`. Batas iterasi naik otomatis (maks 4 putaran fix) hanya selama perbaikannya ada kemajuan.
 - Belajar: di akhir tugas Claude sendiri yang memutuskan pelajaran mana yang disimpan (maks 3, hanya yang sudah terbukti), serta memperbaiki atau menghapus yang usang, sebagai file lokal di store project (`~/.claude/orchestrator/<project-key>/lessons/`). Satu baris di laporan memberi tahu apa yang berubah. `/orchestrator:learn list` untuk melihat, `prune` untuk merapikan.
-- Hemat token: jawaban ringkas, output test dipotong, Opus tidak mendikte file panjang, self-review sebelum lapor, `learned-map` untuk peta project, saran sesi baru saat ganti topik, dan satu baris laporan token di akhir.
+- Hemat token: edit kecil dikerjakan langsung tanpa delegasi, jawaban ringkas, output test dipotong, Opus tidak mendikte file panjang, self-review sebelum lapor, `learned-map` untuk peta project, saran sesi baru saat ganti topik, dan satu baris laporan token di akhir.
 - Peringatan sesi panjang: saran checkpoint dan sesi baru saat konteks tumbuh 120k token (lalu lagi di +250k dan +400k) atau setelah 30 delegasi. Matikan dengan `ORCH_LONG=off`; atur dengan `ORCH_LONG_TOKENS`, `ORCH_LONG_REPEAT`, `ORCH_LONG_BYTES`, `ORCH_LONG_DELEGATIONS`.
 - Pemotongan output: `ORCH_NO_TRIM=1` atau `# notrim` menampilkan output penuh; `ORCH_TRIM_TAIL` dan `ORCH_TRIM_ERRORS` mengatur baris yang disimpan.
 - `ORCH_STALE_DAYS` (default 14) mengatur kapan lesson atau checkpoint ditandai stale; `ORCH_STATE_DIR` memindahkan file state hook (default: dir pribadi per user di folder temp OS).

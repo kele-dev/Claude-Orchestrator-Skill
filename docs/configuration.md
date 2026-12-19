@@ -7,9 +7,20 @@ All settings are optional environment variables read by the hooks. Set them in y
 | Variable | Effect |
 |---|---|
 | `ORCH_GUARD=off` | Turns off the edit guard and the review guard. |
+| `ORCH_SMALL_EDIT=off` | Keeps the edit guard on but stops direct small edits: every main-session edit is denied. |
 | `ORCH_READ_GUARD=off` | Turns off the large-read guard. |
 | `ORCH_NO_TRIM=1` | Turns off output trimming (or add `# notrim` to one command). |
 | `ORCH_LONG=off` | Turns off the long-session warning. |
+
+## Direct small edits
+
+The edit guard lets the main session Edit/Write project files itself for small changes, counted per user request (the budget starts again at every prompt). Lines that stay the same at the start and end of an edit are not counted; `replace_all` counts every occurrence. Not used in team or autopilot mode, and never for NotebookEdit.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `ORCH_SMALL_EDIT` | on | `off` denies every main-session edit again (everything is delegated, the behaviour before this setting). |
+| `ORCH_SMALL_FILES` | 2 | Files the main session may edit directly per request. |
+| `ORCH_SMALL_LINES` | 30 | Changed lines the main session may edit directly per request, over all files. |
 
 ## Output trim
 

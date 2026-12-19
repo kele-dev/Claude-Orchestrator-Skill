@@ -65,7 +65,7 @@ export function pruneState(maxAgeMs = 7 * 864e5) {
   if (dir === null) return;
   try {
     for (const name of readdirSync(dir)) {
-      if (!/^orchestrator-(long|deny|store|read)-/.test(name)) continue;
+      if (!/^orchestrator-(long|deny|store|read|small)-/.test(name)) continue;
       try {
         const p = join(dir, name);
         const st = lstatSync(p);
@@ -97,6 +97,11 @@ const dbg = makeDbg('guard-edit'); // same debug tag as before the move to lib
 
 // True only when the most recent real orchestrator command/Skill call in the transcript is off.
 export function orchestrationOff(transcriptPath) {
+  return currentMode(transcriptPath) === 'off';
+}
+
+// Latest real orchestrator mode in the transcript: 'on', 'off', 'team', 'autopilot', or null (no marker, or unreadable transcript).
+export function currentMode(transcriptPath) {
   const WINDOW = 512 * 1024;
   let text;
   let size = 0;
@@ -115,7 +120,7 @@ export function orchestrationOff(transcriptPath) {
     }
   } catch (e) {
     dbg(e);
-    return false;
+    return null;
   }
   if (partial) {
     const nl = text.indexOf('\n');
@@ -124,7 +129,7 @@ export function orchestrationOff(transcriptPath) {
   }
   let mode = lastMode(text);
   if (mode === null && partial && skip > 0) mode = scanOlder(transcriptPath, size - len + skip);
-  return mode === 'off';
+  return mode;
 }
 
 // Scan [0, end) backwards in fixed chunks (bounded memory and time) for the latest mode marker.
@@ -296,4 +301,22 @@ export function cachedStoreFor(cwd, sessionId) {
   const store = storeFor(cwd);
   writeAtomic(f, JSON.stringify({ cwd, store }));
   return store;
+}
+
+// Per-session record of the direct small edits the main session made since the last user prompt (guard-edit writes it,
+// the UserPromptSubmit hook deletes it). null when there is no session id or no usable state dir.
+export function smallEditFile(sessionId) {
+  const sid = sanitizeSid(sessionId);
+  const dir = sid === '' ? null : stateDir();
+  return dir === null ? null : join(dir, `orchestrator-small-${sid}.json`);
+}
+
+// Starts a fresh small-edit budget for the next request; never throws.
+export function resetSmallEdits(sessionId) {
+  try {
+    const f = smallEditFile(sessionId);
+    if (f !== null) unlinkSync(f);
+  } catch (e) {
+    if (e?.code !== 'ENOENT') dbg(e);
+  }
 }
