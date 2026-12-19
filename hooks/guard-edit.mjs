@@ -1,21 +1,26 @@
 #!/usr/bin/env node
-// PreToolUse hook for Edit/Write/NotebookEdit: denies project edits from the main session while orchestration is on.
-// Fails open on malformed input or hook errors (prints nothing, exits 0). Default mode is "on": no on/off info, or an unreadable transcript, means edits are denied.
+// PreToolUse hook for Edit/Write/NotebookEdit: denies project edits from the main session while orchestration is on,
+// except small direct edits: per user request, the main session may Edit/Write at most ORCH_SMALL_FILES files (default 2)
+// with at most ORCH_SMALL_LINES changed lines in total (default 30). The budget is kept in the private state dir and reset by
+// the UserPromptSubmit hook (long-session.mjs). Not in team or autopilot mode; NotebookEdit never counts as small. ORCH_SMALL_EDIT=off: always deny.
+// Fails open on malformed input or hook errors (prints nothing, exits 0). Default mode is "on": no on/off info, or an unreadable transcript, means edits are denied
+// unless they fit the small-edit budget; when the budget cannot be tracked (no session id, no state dir, size unknown) the edit is denied.
 // Counts consecutive main-session denials per session in the private state dir (lib stateDir); from the 3rd on, the deny reason tells the model to stop retrying. An allowed main-session call resets the count.
 import fs from 'fs';
 import { execFileSync } from 'child_process';
 import path from 'path';
-import { makeDbg, orchestrationOff, readStdin, sanitizeSid, stateDir, writeAtomic } from './lib.mjs';
+import { currentMode, makeDbg, posInt, readStdin, sanitizeSid, smallEditFile, stateDir, writeAtomic } from './lib.mjs';
 
 const dbg = makeDbg('guard-edit');
 
 readStdin((raw) => {
   try {
     const input = JSON.parse(raw);
-    if (shouldDeny(input)) {
+    const verdict = decide(input);
+    if (verdict.deny) {
       const target = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
       const streak = bumpDenyStreak(input);
-      let reason = `orchestrator: the main session must not edit ${target} (project file). Delegate this change to orchestrator:haiku-coder. docs/prd/ is writable: the main session may Write/Edit PRD files there itself (e.g. a PRD from orchestrator:opus-planner). Only the user can turn this guard off, by typing /orchestrator:off (the model cannot call it) or setting ORCH_GUARD=off. Explain this to the user in their language.`;
+      let reason = `orchestrator: the main session must not edit ${target} (project file). ${verdict.why} Delegate this change to orchestrator:haiku-coder. docs/prd/ is writable: the main session may Write/Edit PRD files there itself (e.g. a PRD from orchestrator:opus-planner). Only the user can turn this guard off, by typing /orchestrator:off (the model cannot call it) or setting ORCH_GUARD=off. Explain this to the user in their language.`;
       if (streak >= DENY_STREAK) reason += ` This is denial ${streak} in a row: stop retrying edits; delegate the change to orchestrator:haiku-coder or ask the user how to proceed.`;
       process.stdout.write(JSON.stringify({
         hookSpecificOutput: {
@@ -72,24 +77,109 @@ function resetDenyStreak(input) {
   }
 }
 
-function shouldDeny(input) {
-  if (process.env.ORCH_GUARD === 'off') return false;
-  if (typeof input.agent_id === 'string' && input.agent_id !== '') return false;
+// { deny: false } or { deny: true, why } (why: one sentence on the small-edit budget for the deny reason).
+function decide(input) {
+  const allow = { deny: false };
+  if (process.env.ORCH_GUARD === 'off') return allow;
+  if (typeof input.agent_id === 'string' && input.agent_id !== '') return allow;
 
   const target = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
-  if (typeof target !== 'string' || target === '') return false;
-  if (typeof input.cwd !== 'string') return false;
+  if (typeof target !== 'string' || target === '') return allow;
+  if (typeof input.cwd !== 'string') return allow;
 
   const root = normalize(path.resolve(projectRoot(input.cwd)));
   const file = normalize(path.resolve(input.cwd, target));
   const inside = file === root || file.startsWith(root + '/');
-  if (!inside) return false;
+  if (!inside) return allow;
 
   const rel = file.slice(root.length + 1);
-  if (/^(\.claude\/worktrees\/[^/]+\/)?docs\/prd\//.test(rel)) return false;
+  if (/^(\.claude\/worktrees\/[^/]+\/)?docs\/prd\//.test(rel)) return allow;
 
-  if (orchestrationOff(input.transcript_path)) return false;
-  return true;
+  const mode = currentMode(input.transcript_path);
+  if (mode === 'off') return allow;
+  const small = smallEdit(input, file, mode);
+  return small.ok ? allow : { deny: true, why: small.why };
+}
+
+// Small-edit budget per user request: at most SMALL_FILES files and SMALL_LINES changed lines of direct main-session Edit/Write.
+// Returns { ok: true } after recording the edit, else { ok: false, why }. Unknown size or untracked budget is never small.
+function smallEdit(input, file, mode) {
+  const maxFiles = posInt(process.env.ORCH_SMALL_FILES, 2);
+  const maxLines = posInt(process.env.ORCH_SMALL_LINES, 30);
+  const limit = `${maxFiles} files and ${maxLines} changed lines per request`;
+  const no = (why) => ({ ok: false, why });
+  if (process.env.ORCH_SMALL_EDIT === 'off') return no('Direct small edits are off (ORCH_SMALL_EDIT=off).');
+  if (mode === 'team' || mode === 'autopilot') return no(`Direct small edits are not used in ${mode} mode.`);
+  if (input.tool_name !== 'Edit' && input.tool_name !== 'Write') return no('Only Edit and Write can be direct small edits.');
+  const stateFile = smallEditFile(input.session_id);
+  if (stateFile === null) return no('The small-edit budget cannot be tracked in this session.');
+  const lines = changedLines(input.tool_name, input.tool_input, path.resolve(input.cwd, input.tool_input.file_path));
+  if (lines === null) return no(`The size of this edit is unknown, so it does not count as a small edit (limit ${limit}).`);
+
+  let state = { files: [], lines: 0 };
+  try {
+    const s = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    if (Array.isArray(s?.files) && s.files.every((f) => typeof f === 'string') && Number.isInteger(s?.lines) && s.lines >= 0) state = s;
+  } catch (e) {
+    if (e?.code !== 'ENOENT') dbg(e);
+  }
+  const files = state.files.includes(file) ? state.files : [...state.files, file];
+  const total = state.lines + lines;
+  if (files.length > maxFiles || total > maxLines) {
+    return no(`Direct small edits are limited to ${limit}; with this edit this request would reach ${files.length} files and ${total} changed lines.`);
+  }
+  if (!writeAtomic(stateFile, JSON.stringify({ files, lines: total }))) return no('The small-edit budget cannot be tracked in this session.');
+  return { ok: true };
+}
+
+const MAX_READ = 1024 * 1024;
+
+// Changed lines of one Edit/Write call, or null when unknown (bad input, unreadable or large file).
+// Edit: old_string vs new_string without shared leading/trailing lines; replace_all multiplies by the occurrences in the file.
+// Write: the existing file vs the new content the same way; a new file counts all its lines.
+function changedLines(tool, ti, abs) {
+  if (tool === 'Edit') {
+    if (typeof ti.old_string !== 'string' || typeof ti.new_string !== 'string' || ti.old_string === '') return null;
+    let n = 1;
+    if (ti.replace_all === true) {
+      const text = readSmall(abs);
+      if (text === null) return null;
+      n = Math.max(1, text.split(ti.old_string).length - 1);
+    }
+    return diffLines(ti.old_string, ti.new_string) * n;
+  }
+  if (typeof ti.content !== 'string') return null;
+  let st = null;
+  try {
+    st = fs.statSync(abs);
+  } catch (e) {
+    if (e?.code !== 'ENOENT') return null;
+  }
+  if (st === null) return diffLines('', ti.content);
+  const old = st.isFile() ? readSmall(abs) : null;
+  return old === null ? null : diffLines(old, ti.content);
+}
+
+function readSmall(abs) {
+  try {
+    const st = fs.statSync(abs);
+    if (!st.isFile() || st.size > MAX_READ) return null;
+    return fs.readFileSync(abs, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+// Lines that differ between a and b after removing the lines they share at the start and at the end (one hunk, an upper bound).
+function diffLines(a, b) {
+  const split = (t) => (t === '' ? [] : t.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n'));
+  const x = split(a);
+  const y = split(b);
+  let i = 0;
+  while (i < x.length && i < y.length && x[i] === y[i]) i++;
+  let j = 0;
+  while (j < x.length - i && j < y.length - i && x[x.length - 1 - j] === y[y.length - 1 - j]) j++;
+  return Math.max(x.length - i - j, y.length - i - j);
 }
 
 function projectRoot(cwd) {

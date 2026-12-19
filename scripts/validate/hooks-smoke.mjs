@@ -1,4 +1,4 @@
-// Sections 8, 8a, 8a2, 8a3, 8a4: hook smoke tests (trim-output, guard-edit, session-info, kill switches, store key).
+// Sections 8, 8a, 8a2, 8a3, 8a4: hook smoke tests (trim-output, guard-edit incl. the small-edit budget, session-info, kill switches, store key).
 import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
@@ -263,6 +263,73 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
       if (g4 && g4.stdout.includes('in a row')) err('hooks/guard-edit.mjs', 'smoke "guard streak after reset": unexpected "in a row"');
     } finally {
       fs.rmSync(sdir, { recursive: true, force: true });
+    }
+  }
+
+  {
+    // Direct small edits: per user request the main session may Edit/Write up to ORCH_SMALL_FILES files and ORCH_SMALL_LINES changed lines;
+    // the UserPromptSubmit hook (long-session.mjs) starts a new budget; team/autopilot, NotebookEdit and unknown sizes stay denied.
+    const proj = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'orch-small-proj-')));
+    const sstate = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-small-state-'));
+    const base = { CLAUDE_PROJECT_DIR: proj, ORCH_STATE_DIR: sstate, ORCH_SMALL_EDIT: '', ORCH_SMALL_FILES: '', ORCH_SMALL_LINES: '' };
+    let n = 0;
+    const newSid = () => `smoke-small-${process.pid}-${Date.now()}-${++n}`;
+    const call = (sid, tool, rel, toolInput, env = {}, extra = {}) => runHook('guard-edit.mjs', {
+      hook_event_name: 'PreToolUse', tool_name: tool, session_id: sid, cwd: proj,
+      transcript_path: path.join(proj, 'no-such-transcript.jsonl'),
+      tool_input: { file_path: path.join(proj, rel), ...toolInput }, ...extra,
+    }, { ...base, ...env });
+    const edit = (sid, rel, oldS, newS, more = {}, env = {}) => call(sid, 'Edit', rel, { old_string: oldS, new_string: newS, ...more }, env);
+    const lines = (k, p = 'l') => Array.from({ length: k }, (_, i) => `${p}${i}`).join('\n');
+    const expect = (name, res, allow, reasonPart) => {
+      if (!res) return;
+      const denied = res.stdout.includes('"permissionDecision":"deny"');
+      if (allow && res.stdout.trim() !== '') err('hooks/guard-edit.mjs', `smoke "${name}": expected allow (empty stdout), got ${res.stdout.slice(0, 160)}`);
+      if (!allow && !denied) err('hooks/guard-edit.mjs', `smoke "${name}": expected deny`);
+      if (!allow && reasonPart && !res.stdout.includes(reasonPart)) err('hooks/guard-edit.mjs', `smoke "${name}": expected "${reasonPart}" in the deny reason`);
+    };
+    try {
+      fs.writeFileSync(path.join(proj, 'big.js'), lines(100) + '\n');
+      fs.writeFileSync(path.join(proj, 'rep.js'), Array.from({ length: 20 }, () => 'foo();\nbar();').join('\n') + '\n');
+      const transcriptWith = (entry) => {
+        const p = path.join(sstate, `t-${++n}.jsonl`);
+        fs.writeFileSync(p, JSON.stringify(entry) + '\n');
+        return p;
+      };
+      let sid = newSid();
+      expect('small 1-line edit allowed', edit(sid, 'a.js', 'x', 'y'), true);
+      expect('small 2nd file allowed', call(sid, 'Write', 'new.js', { content: lines(5) + '\n' }), true);
+      expect('small same file again allowed', edit(sid, 'a.js', 'y', 'z'), true);
+      expect('small 3rd file denied', edit(sid, 'c.js', 'x', 'y'), false, 'limited to 2 files and 30 changed lines');
+      expect('small 3rd file still denied on retry', edit(sid, 'c.js', 'x', 'y'), false);
+      const reset = runHook('long-session.mjs', { hook_event_name: 'UserPromptSubmit', session_id: sid, transcript_path: path.join(proj, 'no-such-transcript.jsonl'), prompt: 'next' }, { ...base, ORCH_LONG: 'off' });
+      if (reset && reset.status !== 0) err('hooks/long-session.mjs', 'smoke "small reset": expected exit 0');
+      expect('small budget reset by next prompt', edit(sid, 'c.js', 'x', 'y'), true);
+
+      sid = newSid();
+      expect('small 31-line new file denied', call(sid, 'Write', 'n31.js', { content: lines(31) + '\n' }), false, '31 changed lines');
+      expect('small 30-line new file allowed', call(newSid(), 'Write', 'n30.js', { content: lines(30) + '\n' }), true);
+      expect('small context lines not counted', edit(newSid(), 'big.js', `${lines(10)}\nOLD\n${lines(10, 'm')}`, `${lines(10)}\nNEW\n${lines(10, 'm')}`), true);
+      expect('small overwrite with one changed line allowed', call(newSid(), 'Write', 'big.js', { content: lines(100).replace('l50', 'changed') + '\n' }), true);
+      expect('small overwrite of whole file denied', call(newSid(), 'Write', 'big.js', { content: lines(100, 'z') + '\n' }), false, '100 changed lines');
+      expect('small replace_all counts occurrences', edit(newSid(), 'rep.js', 'foo();\nbar();', 'baz();\nqux();', { replace_all: true }), false, '40 changed lines');
+      expect('small replace_all few occurrences allowed', edit(newSid(), 'rep.js', 'foo();', 'baz();', { replace_all: true }), true);
+      expect('small ORCH_SMALL_LINES=1', edit(newSid(), 'a.js', 'x\ny', 'p\nq', {}, { ORCH_SMALL_LINES: '1' }), false, 'limited to 2 files and 1 changed lines');
+      expect('small ORCH_SMALL_FILES=1', (() => { const s = newSid(); edit(s, 'a.js', 'x', 'y', {}, { ORCH_SMALL_FILES: '1' }); return edit(s, 'b.js', 'x', 'y', {}, { ORCH_SMALL_FILES: '1' }); })(), false, 'limited to 1 files');
+      expect('small ORCH_SMALL_EDIT=off denied', edit(newSid(), 'a.js', 'x', 'y', {}, { ORCH_SMALL_EDIT: 'off' }), false, 'ORCH_SMALL_EDIT=off');
+      expect('small without session id denied', edit('', 'a.js', 'x', 'y'), false, 'cannot be tracked');
+      expect('small Edit without strings denied', call(newSid(), 'Edit', 'a.js', {}), false, 'size of this edit is unknown');
+      expect('small NotebookEdit denied', runHook('guard-edit.mjs', { hook_event_name: 'PreToolUse', tool_name: 'NotebookEdit', session_id: newSid(), cwd: proj, transcript_path: path.join(proj, 'none.jsonl'), tool_input: { notebook_path: path.join(proj, 'n.ipynb'), new_source: 'x' } }, base), false, 'Only Edit and Write');
+      const teamCmd = { type: 'user', message: { content: '<command-message>orchestrator:team</command-message>\n<command-name>/orchestrator:team</command-name>' } };
+      const autoCmd = { type: 'user', message: { content: '<command-message>orchestrator:autopilot</command-message>\n<command-name>/orchestrator:autopilot</command-name>' } };
+      const onCmd = { type: 'user', message: { content: '<command-message>orchestrator:on</command-message>\n<command-name>/orchestrator:on</command-name>' } };
+      expect('small team mode denied', call(newSid(), 'Edit', 'a.js', { old_string: 'x', new_string: 'y' }, {}, { transcript_path: transcriptWith(teamCmd) }), false, 'not used in team mode');
+      expect('small autopilot mode denied', call(newSid(), 'Edit', 'a.js', { old_string: 'x', new_string: 'y' }, {}, { transcript_path: transcriptWith(autoCmd) }), false, 'not used in autopilot mode');
+      expect('small on mode allowed', call(newSid(), 'Edit', 'a.js', { old_string: 'x', new_string: 'y' }, {}, { transcript_path: transcriptWith(onCmd) }), true);
+      expect('small subagent untouched', call(newSid(), 'Write', 'n99.js', { content: lines(99) }, {}, { agent_id: 'a1' }), true);
+    } finally {
+      fs.rmSync(proj, { recursive: true, force: true });
+      fs.rmSync(sstate, { recursive: true, force: true });
     }
   }
 

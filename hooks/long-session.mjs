@@ -6,7 +6,7 @@
 // Fails open: on any error or unexpected input it prints nothing and exits 0.
 import { closeSync, existsSync, openSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { isMainAssistant, makeDbg, posInt, readBytes, readStdin, sanitizeSid, stateDir, writeAtomic } from './lib.mjs';
+import { isMainAssistant, makeDbg, posInt, readBytes, readStdin, resetSmallEdits, sanitizeSid, stateDir, writeAtomic } from './lib.mjs';
 
 const dbg = makeDbg('long-session');
 
@@ -196,6 +196,8 @@ function readLevel(marker) {
 const HANDOFF = 'If a multi-step task is in progress, write a checkpoint per orchestrator:resume now (one haiku-coder delegation, bundled with any due housekeeping) and hand off per orchestrator:resume (summary plus a new-session card running /orchestrator:resume the real checkpoint name (never a placeholder)); otherwise suggest a new session or /compact in one line.';
 
 function run(input) {
+  // A new user prompt starts a new small-edit budget for guard-edit; runs before the ORCH_LONG kill switch on purpose.
+  resetSmallEdits(input?.session_id);
   if (process.env.ORCH_LONG === 'off') return '';
 
   const id = sanitizeSid(input?.session_id);

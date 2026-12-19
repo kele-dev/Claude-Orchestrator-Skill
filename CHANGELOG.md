@@ -4,6 +4,10 @@ Per-version release notes. The README keeps only the current version's "Baru di"
 
 ## English
 
+### Unreleased
+- Changed: small edits are made by the main session itself instead of a `haiku-coder` delegation. The edit guard allows main-session Edit/Write up to 2 files and 30 changed lines per user request (`ORCH_SMALL_FILES`, `ORCH_SMALL_LINES`), counted from the edit's old and new text; the UserPromptSubmit hook starts a new budget at every prompt. Not in team or autopilot mode; NotebookEdit and edits of unknown size are still denied. `ORCH_SMALL_EDIT=off` restores the old guard. The `orchestrator:on` short path, the session rules and the help text say the same.
+- Tests: guard-edit smoke tests for the small-edit budget (files, lines, context lines, replace_all, overwrite, reset, modes, kill switch); the `on-small-edit` and `plain-edit-ablation` eval graders expect a direct edit.
+
 ### 1.16.1
 - Fixed: maestro Codex worktree base includes untracked files (secret-named and over-5 MiB files not named in `--files` are skipped and listed in `skippedUntracked`), and a snapshot failure names the git error.
 - Changed: maestro token summaries count cached input tokens separately (Codex `cached_input_tokens`, Gemini `cache_read_tokens`); `input` still includes them.
