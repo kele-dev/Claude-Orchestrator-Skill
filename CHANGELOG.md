@@ -4,8 +4,9 @@ Per-version release notes. The README keeps only the current version's "Baru di"
 
 ## English
 
-### Unreleased
+### 1.17.0
 - Changed: small edits are made by the main session itself instead of a `haiku-coder` delegation. The edit guard allows main-session Edit/Write up to 2 files and 30 changed lines per user request (`ORCH_SMALL_FILES`, `ORCH_SMALL_LINES`), counted from the edit's old and new text; the UserPromptSubmit hook starts a new budget at every prompt. Not in team or autopilot mode; NotebookEdit and edits of unknown size are still denied. `ORCH_SMALL_EDIT=off` restores the old guard. The `orchestrator:on` short path, the session rules and the help text say the same.
+- Docs: the plugin description no longer says the main session never edits code.
 - Tests: guard-edit smoke tests for the small-edit budget (files, lines, context lines, replace_all, overwrite, reset, modes, kill switch); the `on-small-edit` and `plain-edit-ablation` eval graders expect a direct edit.
 
 ### 1.16.1
@@ -139,5 +140,6 @@ Per-version release notes. The README keeps only the current version's "Baru di"
 - Baru di 1.15.2: Digest tidak ditampilkan untuk path transkrip yang tidak aman dan baris checkpoint tidak lagi memuat `()` kosong; peringatan sesi panjang memakai bahasa biasa dan langkah resume hanya untuk model; statistik trim melaporkan baris yang tak terbaca; smoke Windows memeriksa PowerShell sekali per run dan menjalankan semua kasus store key dalam satu panggilan PowerShell; workflow eval memvalidasi input sebelum langkah apa pun; dan proposal jalur edit langsung dicatat sebagai dokumen.
 - Baru di 1.16.0: `/orchestrator:maestro` (opsional): Codex menulis kode, Gemini lewat Antigravity CLI membaca dan mereview tanpa akses tool, Claude merencanakan dan memverifikasi; hemat kuota Claude dengan memakai langganan ChatGPT dan Gemini.
 - Baru di 1.16.1: perbaikan setelah review: panggilan Skill `orchestrator:off` dari model (ditolak Claude Code) tidak lagi mematikan guard edit dan read, hanya `/orchestrator:off` dari pengguna; ledger membaca status multi-kata (`API ERROR` tidak dihitung gagal); hook SessionStart juga berjalan untuk sesi fork; maestro menolak effort Codex yang tidak valid sebelum Codex jalan, basis worktree Codex ikut memuat file untracked, dan lebih banyak file rahasia disembunyikan dari Codex; log debug pindah ke direktori state privat dan berganti file di 256 KB; perbaikan kunci ledger, eval-compare, otel-export dan writeAtomic; env var kini ada di `docs/configuration.md`.
-- Belum dirilis, diperbaiki: basis worktree Codex maestro menyertakan file untracked (file bernama rahasia dan file di atas 5 MiB yang tidak disebut di `--files` dilewati dan dicatat di `skippedUntracked`), dan kegagalan snapshot menyebut error git-nya.
-- Belum dirilis, diubah: ringkasan token maestro menghitung token input yang di-cache secara terpisah (Codex `cached_input_tokens`, Gemini `cache_read_tokens`); `input` tetap mencakupnya.
+- Juga di 1.16.1 (perbaikan): basis worktree Codex maestro menyertakan file untracked (file bernama rahasia dan file di atas 5 MiB yang tidak disebut di `--files` dilewati dan dicatat di `skippedUntracked`), dan kegagalan snapshot menyebut error git-nya.
+- Juga di 1.16.1 (perubahan): ringkasan token maestro menghitung token input yang di-cache secara terpisah (Codex `cached_input_tokens`, Gemini `cache_read_tokens`); `input` tetap mencakupnya.
+- Baru di 1.17.0: edit kecil dikerjakan langsung oleh sesi utama tanpa delegasi ke `haiku-coder`: maks 2 file dan 30 baris berubah per permintaan (`ORCH_SMALL_FILES`, `ORCH_SMALL_LINES`), jatah dihitung ulang di setiap prompt; tidak berlaku di mode team dan autopilot, NotebookEdit dan edit yang ukurannya tak diketahui tetap ditolak; `ORCH_SMALL_EDIT=off` mengembalikan perilaku lama.
