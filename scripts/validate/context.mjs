@@ -4,15 +4,18 @@ import os from 'os';
 import path from 'path';
 import { spawnSync } from 'child_process';
 
-export function createContext(root) {
+// repo: the repository root (marketplace.json, README, CHANGELOG, evals, dev scripts).
+// root: the plugin directory, repo/plugin (what users install: skills, hooks, agents, runtime scripts).
+export function createContext(repo) {
+  const root = path.join(repo, 'plugin');
   const errors = [];
   const err = (file, msg, line) => errors.push(`ERROR ${file}${line ? `:${line}` : ''}: ${msg}`);
   const exists = (p) => fs.existsSync(p);
   const readText = (p) => fs.readFileSync(p, 'utf8').replace(/^﻿/, '');
 
-function readJson(file) {
+function readJson(file, base = root) {
   try {
-    return JSON.parse(readText(path.join(root, file)));
+    return JSON.parse(readText(path.join(base, file)));
   } catch (e) {
     err(file, `cannot read or parse JSON (${e.message})`);
     return null;
@@ -20,8 +23,8 @@ function readJson(file) {
 }
 
 // Parses the frontmatter block into a key/value map; reports unquoted values containing ': '.
-function frontmatter(file) {
-  const lines = readText(path.join(root, file)).split(/\r?\n/);
+function frontmatter(file, base = root) {
+  const lines = readText(path.join(base, file)).split(/\r?\n/);
   const end = lines[0] === '---' ? lines.indexOf('---', 1) : -1;
   if (end === -1) {
     err(file, 'missing frontmatter');
@@ -50,12 +53,12 @@ function frontmatter(file) {
   return fm;
 }
 
-const listDirs = (rel) => {
-  const dir = path.join(root, rel);
+const listDirs = (rel, base = root) => {
+  const dir = path.join(base, rel);
   return exists(dir) ? fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort() : [];
 };
-const listMd = (rel) => {
-  const dir = path.join(root, rel);
+const listMd = (rel, base = root) => {
+  const dir = path.join(base, rel);
   return exists(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.md')).sort() : [];
 };
 
@@ -105,6 +108,6 @@ function sessionInfo(cwd, env = {}, raw = false) {
 }
 
   // Values produced by one section and read by a later one are set on ctx by the producing module.
-  return { root, errors, err, exists, readText, readJson, frontmatter, listDirs, listMd, lfBytes, runHook, rmQuiet, BIG_STDOUT, trimPayload, sessionInfo };
+  return { root, repo, errors, err, exists, readText, readJson, frontmatter, listDirs, listMd, lfBytes, runHook, rmQuiet, BIG_STDOUT, trimPayload, sessionInfo };
 }
 

@@ -3,7 +3,11 @@ import path from 'path';
 import { spawnSync } from 'child_process';
 
 export function run(ctx) {
-const { root, err, exists, readText, frontmatter, listDirs, listMd } = ctx;
+// Everything here lives at the repository root (evals/, .github/), except the learn reference inside plugin/.
+const { root: pluginRoot, repo: root, err, exists, readText } = ctx;
+const frontmatter = (f) => ctx.frontmatter(f, root);
+const listDirs = (rel) => ctx.listDirs(rel, root);
+const listMd = (rel) => ctx.listMd(rel, root);
 
 // 8z. Eval fixture scripts must be tracked as executable (mode 100755)
 {
@@ -54,9 +58,9 @@ const { root, err, exists, readText, frontmatter, listDirs, listMd } = ctx;
 // 9b. Eval fixtures that compute the store key must use the bash store command from skills/learn/reference.md
 {
   const ref = 'skills/learn/reference.md';
-  if (!exists(path.join(root, ref))) err(ref, 'missing');
+  if (!exists(path.join(pluginRoot, ref))) err(ref, 'missing');
   else {
-    const fence = /```bash\r?\n([\s\S]*?)```/.exec(readText(path.join(root, ref)));
+    const fence = /```bash\r?\n([\s\S]*?)```/.exec(readText(path.join(pluginRoot, ref)));
     if (!fence) err(ref, 'bash store command fence missing');
     else {
       const want = `store=$(${fence[1].split(/\r?\n/)[0].trim()})`;

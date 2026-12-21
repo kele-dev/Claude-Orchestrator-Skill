@@ -74,7 +74,7 @@ Orchestration mode is active automatically in every session. Manual commands:
 - In a long conversation Claude writes a checkpoint and suggests continuing in a new session.
 - Always-loaded rules are smaller: `hooks/rules.md` is shortened, and `orchestrator:on` is split into a core plus an on-demand `reference.md`.
 - A long-session warning suggests a checkpoint and a new session when the context grows by 120k tokens (again at +250k and +400k) or after 30 delegations. Turn it off with `ORCH_LONG=off`; tune it with `ORCH_LONG_TOKENS`, `ORCH_LONG_REPEAT`, `ORCH_LONG_BYTES` and `ORCH_LONG_DELEGATIONS` ([configuration](docs/configuration.md)). `scripts/digest.mjs` gives planners a compact conversation summary.
-- `node scripts/otel-export.mjs <transcript.jsonl> [--out <file>]` exports a session as OTLP/JSON spans (OpenTelemetry GenAI conventions: agent calls, tool calls, token usage; no prompts, message text or tool output) for Jaeger, Langfuse or Grafana.
+- `node plugin/scripts/otel-export.mjs <transcript.jsonl> [--out <file>]` exports a session as OTLP/JSON spans (OpenTelemetry GenAI conventions: agent calls, tool calls, token usage; no prompts, message text or tool output) for Jaeger, Langfuse or Grafana.
 
 ### Hooks
 
@@ -144,7 +144,7 @@ If you previously installed via `install.ps1`, delete `haiku-coder.md`, `sonnet-
 - `/orchestrator:maestro setup`, lalu `/orchestrator:maestro on` - mode opsional: Codex menulis kode, Gemini mereview, Claude merencanakan dan memverifikasi; matikan dengan `/orchestrator:maestro off`
 - `ORCH_DEBUG=1` menulis error hook ke stderr dan ke `orchestrator-debug.log` di state dir pribadi hook (`ORCH_STATE_DIR`), karena stderr hook pada exit 0 tidak tampil di chat
 - Semua env var beserta default-nya ada di [docs/configuration.md](docs/configuration.md).
-- `node scripts/otel-export.mjs <transcript.jsonl> [--out <file>]` mengekspor sesi sebagai span OTLP/JSON (konvensi GenAI OpenTelemetry: panggilan agent, tool, pemakaian token; tanpa isi prompt, pesan atau output tool) untuk Jaeger, Langfuse atau Grafana.
+- `node plugin/scripts/otel-export.mjs <transcript.jsonl> [--out <file>]` mengekspor sesi sebagai span OTLP/JSON (konvensi GenAI OpenTelemetry: panggilan agent, tool, pemakaian token; tanpa isi prompt, pesan atau output tool) untuk Jaeger, Langfuse atau Grafana.
 - Read guard (`guard-read`): Read sesi utama tanpa `offset`/`limit` untuk file di atas 2000 baris atau 100 KB ditolak sekali per file per sesi (gunakan `offset`/`limit`, Grep, atau agent Explore); Read yang sama diulang diizinkan; subagent tidak terpengaruh; matikan dengan `ORCH_READ_GUARD=off`
 - Claude akan menyarankan team/autopilot kalau tugasnya cocok, tapi default tetap `on`. Batas iterasi naik otomatis (maks 4 putaran fix) hanya selama perbaikannya ada kemajuan.
 - Belajar: di akhir tugas Claude sendiri yang memutuskan pelajaran mana yang disimpan (maks 3, hanya yang sudah terbukti), serta memperbaiki atau menghapus yang usang, sebagai file lokal di store project (`~/.claude/orchestrator/<project-key>/lessons/`). Satu baris di laporan memberi tahu apa yang berubah. `/orchestrator:learn list` untuk melihat, `prune` untuk merapikan.
@@ -158,7 +158,9 @@ Release notes per version: see [CHANGELOG.md](CHANGELOG.md).
 
 ## Maintainers
 
-Releasing: bump `version` in `.claude-plugin/plugin.json` and `marketplace.json` on every release so `claude plugin update` picks it up. Run `node scripts/validate.mjs` before pushing (Node 18+, no dependencies); CI runs the same check on pushes to `main` and on pull requests. Release notes go in `CHANGELOG.md` (add the new `Baru di X.Y.Z` line there after the newest one; the validator requires ascending order); in the README replace the single current `Baru di X.Y.Z` line with the new version.
+Layout: the plugin itself lives in `plugin/` (skills, hooks, agents, runtime scripts), and `.claude-plugin/marketplace.json` points at it with `"source": "./plugin"`, so an install copies only that folder (about 225 KB instead of 1.1 MB). Docs, evals, CI and the dev scripts (`scripts/validate.mjs`, `scripts/eval-*.mjs`, `scripts/trace-tokens.mjs`) stay at the repository root; the validator fails if they move into `plugin/` or a plugin component moves back to the root. Try a local change with `claude --plugin-dir plugin`.
+
+Releasing: bump `version` in `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` on every release so `claude plugin update` picks it up. Run `node scripts/validate.mjs` before pushing (Node 18+, no dependencies); CI runs the same check on pushes to `main` and on pull requests. Release notes go in `CHANGELOG.md` (add the new `Baru di X.Y.Z` line there after the newest one; the validator requires ascending order); in the README replace the single current `Baru di X.Y.Z` line with the new version.
 
 ## License
 

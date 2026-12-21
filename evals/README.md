@@ -28,9 +28,10 @@ Each case is a directory `<case>/` containing:
 
 ## Run locally (Linux/macOS)
 
-Export `ANTHROPIC_API_KEY`, then run:
+`claude plugin eval` reads cases only from a real `evals/` folder inside the plugin, and installs copy only `plugin/`, so the cases stay here and a run works on a copy in `plugin/evals/` (git-ignored; the eval workflow does the same). Export `ANTHROPIC_API_KEY`, then run from the repository root:
 
 ```sh
+rm -rf plugin/evals && cp -R evals plugin/evals && cd plugin
 claude plugin eval . --case "*" --runs 1 --ablation none --scaffold --trust-plugin --allow-tools Bash Edit Write --model claude-opus-5-5 --judge-model claude-haiku-5-5 --max-cost-usd 3 --no-publish --json evals/ci-result.json
 ```
 
@@ -45,7 +46,7 @@ Run the suite on Linux, macOS or WSL.
 
 Every run makes real model calls. `--max-cost-usd` caps spend. Keep `--runs 1` while iterating.
 
-Results under `evals/results/` are git-ignored.
+Results go to `plugin/evals/results/` (and `evals/results/` from older runs); both are git-ignored. Edit cases in `evals/`, not in the copy.
 
 ## Grader notes
 
