@@ -2,8 +2,9 @@
 // Pick the eval cases affected by changed files, so a run skips the rest. A manual all-cases run (--case "*") stays available.
 // Usage: node scripts/eval-select.mjs --files a,b,c | --base <git-ref> [--plan]   (--base uses git diff --name-only <ref>...HEAD)
 // Output: selected case names, sorted, one per line (nothing when none). With --plan: selected=, case=, skip=, partial= lines (the eval workflow reads these). Exit: 0 ok, 2 bad args or git/read failure.
-// Unmapped skills/, agents/ or scripts/ files and any hooks/ path, and changes to evals/touches.json, scripts/eval-* or .github/workflows/, select every case, so a wrong map never skips a regression.
-// NO_EVAL lists paths no eval case reads (skills/help/, scripts/validate, evals/README.md, evals/baseline.json): a change there selects nothing.
+// Paths are repository paths: the plugin lives in plugin/ (plugin/skills/, plugin/hooks/, ...), dev scripts in scripts/.
+// Unmapped plugin/ or scripts/ files and any plugin/hooks/ path, and changes to the manifests, evals/touches.json, scripts/eval-* or .github/workflows/, select every case, so a wrong map never skips a regression.
+// NO_EVAL lists paths no eval case reads (plugin/skills/help/, scripts/validate, evals/README.md, evals/baseline.json): a change there selects nothing.
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
@@ -53,7 +54,7 @@ const cases = Object.keys(touches);
 const prefixesOf = (c) => (Array.isArray(touches[c]) ? touches[c] : []);
 const picked = new Set();
 const all = () => cases.forEach((c) => picked.add(c));
-const NO_EVAL = ['skills/help/', 'scripts/validate', 'evals/README.md', 'evals/baseline.json'];
+const NO_EVAL = ['plugin/skills/help/', 'scripts/validate', 'evals/README.md', 'evals/baseline.json'];
 
 for (const raw of files) {
   // A quoted name is a path git could not spell plainly; it might be a hooks change, so fail closed.
@@ -62,7 +63,7 @@ for (const raw of files) {
     continue;
   }
   const f = raw.replace(/\\/g, '/');
-  if (f.startsWith('hooks/') || f.startsWith('.claude-plugin/') || f === 'evals/touches.json' || f.startsWith('scripts/eval-') || f.startsWith('.github/workflows/')) {
+  if (f.startsWith('plugin/hooks/') || f.startsWith('plugin/.claude-plugin/') || f.startsWith('.claude-plugin/') || f === 'evals/touches.json' || f.startsWith('scripts/eval-') || f.startsWith('.github/workflows/')) {
     all();
     continue;
   }
@@ -77,7 +78,7 @@ for (const raw of files) {
     continue;
   }
   if (NO_EVAL.some((p) => f.startsWith(p))) continue;
-  if (f.startsWith('skills/') || f.startsWith('agents/') || f.startsWith('scripts/')) all();
+  if (f.startsWith('plugin/') || f.startsWith('scripts/')) all();
 }
 
 const sel = [...picked].sort();

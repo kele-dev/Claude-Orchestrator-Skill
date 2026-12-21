@@ -1,14 +1,14 @@
 {
-  "autopilot-budget-stop": ["skills/autopilot/", "skills/on/", "skills/resume/", "scripts/budget.mjs", "agents/"],
+  "autopilot-budget-stop": ["plugin/skills/autopilot/", "plugin/skills/on/", "plugin/skills/resume/", "plugin/scripts/budget.mjs", "plugin/agents/"],
   "chat-terse": [],
-  "delegation-startup": ["agents/"],
-  "multi-file-batch": ["skills/on/", "agents/"],
-  "on-small-edit": ["skills/on/", "agents/"],
-  "on-sonnet-guardrails": ["skills/on/", "agents/"],
-  "on-sonnet-prd-save": ["skills/on/", "agents/"],
-  "on-learned-errors": ["skills/on/", "skills/learn/", "agents/"],
-  "on-learned-errors-write": ["skills/on/", "skills/learn/", "agents/"],
+  "delegation-startup": ["plugin/agents/"],
+  "multi-file-batch": ["plugin/skills/on/", "plugin/agents/"],
+  "on-small-edit": ["plugin/skills/on/", "plugin/agents/"],
+  "on-sonnet-guardrails": ["plugin/skills/on/", "plugin/agents/"],
+  "on-sonnet-prd-save": ["plugin/skills/on/", "plugin/agents/"],
+  "on-learned-errors": ["plugin/skills/on/", "plugin/skills/learn/", "plugin/agents/"],
+  "on-learned-errors-write": ["plugin/skills/on/", "plugin/skills/learn/", "plugin/agents/"],
   "plain-edit-ablation": [],
-  "status-slash": ["skills/status/", "scripts/budget.mjs"],
-  "team-parallel": ["skills/team/", "skills/on/", "agents/"]
+  "status-slash": ["plugin/skills/status/", "plugin/scripts/budget.mjs"],
+  "team-parallel": ["plugin/skills/team/", "plugin/skills/on/", "plugin/agents/"]
 }

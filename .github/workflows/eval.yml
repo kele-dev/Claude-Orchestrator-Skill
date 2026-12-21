@@ -125,9 +125,19 @@ jobs:
             exit 1
           fi
 
+      # claude plugin eval reads cases only from a real directory inside the plugin (it rejects a symlink),
+      # and installs copy only plugin/, so the cases live in evals/ and are copied into plugin/evals here.
+      # The eval steps below run in plugin/, so their evals/... paths point at this copy.
+      - name: Stage eval cases
+        if: steps.select.outputs.skip != 'true'
+        run: |
+          rm -rf plugin/evals
+          cp -R evals plugin/evals
+
       - name: Run eval
         id: eval
         if: steps.select.outputs.skip != 'true'
+        working-directory: plugin
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           CASE: ${{ steps.select.outputs.case }}
@@ -148,6 +158,7 @@ jobs:
 
       - name: Require eval result
         if: always() && steps.eval.conclusion != 'skipped'
+        working-directory: plugin
         run: |
           if [ ! -s evals/ci-result.json ]; then
             echo "::error::The eval run produced no evals/ci-result.json (the Run eval step failed or was cancelled). This is a failed run, not a missing baseline."
@@ -156,6 +167,7 @@ jobs:
 
       - name: Check selected cases ran
         if: success() && steps.select.outputs.partial == 'true'
+        working-directory: plugin
         env:
           SELECTED: ${{ steps.select.outputs.selected }}
         run: |
@@ -175,18 +187,20 @@ jobs:
 
       - name: Compare tokens with baseline
         if: success() && hashFiles('evals/baseline.json') != '' && steps.select.outputs.skip != 'true'
+        working-directory: plugin
         env:
           PARTIAL: ${{ steps.select.outputs.partial }}
         run: |
           if [ "$PARTIAL" = "true" ]; then
-            node scripts/eval-compare.mjs evals/ci-result.json evals/baseline.json --threshold 15
+            node ../scripts/eval-compare.mjs evals/ci-result.json evals/baseline.json --threshold 15
           else
-            node scripts/eval-compare.mjs evals/ci-result.json evals/baseline.json --threshold 15 --strict
+            node ../scripts/eval-compare.mjs evals/ci-result.json evals/baseline.json --threshold 15 --strict
           fi
 
       - name: Scan results for API keys
         id: keyscan
         if: always()
+        working-directory: plugin
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
@@ -213,7 +227,7 @@ jobs:
         with:
           name: eval-results
           path: |
-            evals/ci-result.json
-            evals/ci-result-*.json
-            evals/results/
+            plugin/evals/ci-result.json
+            plugin/evals/ci-result-*.json
+            plugin/evals/results/
           if-no-files-found: warn

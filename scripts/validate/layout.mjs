@@ -6,11 +6,11 @@ import { spawnSync } from 'child_process';
 const MODELS = new Set(['haiku', 'sonnet', 'opus', 'inherit']);
 
 export function run(ctx) {
-const { root, err, exists, readText, readJson, frontmatter, listDirs, listMd, lfBytes } = ctx;
+const { root, repo, err, exists, readText, readJson, frontmatter, listDirs, listMd, lfBytes } = ctx;
 
-// 1. Manifests
+// 1. Manifests (plugin.json in plugin/, marketplace.json at the repository root)
 const plugin = readJson('.claude-plugin/plugin.json');
-const market = readJson('.claude-plugin/marketplace.json');
+const market = readJson('.claude-plugin/marketplace.json', repo);
 let version = '?';
 if (plugin) {
   version = plugin.version;
@@ -19,10 +19,34 @@ if (plugin) {
     const plugins = Array.isArray(market.plugins) ? market.plugins : [];
     const entry = plugins.find((p) => p?.name === plugin.name);
     if (!entry) err('.claude-plugin/marketplace.json', `no plugins entry named "${plugin.name}"`);
-    else if (entry.version !== plugin.version) {
-      err('.claude-plugin/marketplace.json', `version mismatch: marketplace "${entry.version}" vs plugin.json "${plugin.version}"`);
+    else {
+      if (entry.version !== plugin.version) {
+        err('.claude-plugin/marketplace.json', `version mismatch: marketplace "${entry.version}" vs plugin.json "${plugin.version}"`);
+      }
+      // Installs copy only the source directory: it must be plugin/, so docs, evals and dev scripts stay out of the plugin cache.
+      if (entry.source !== './plugin') err('.claude-plugin/marketplace.json', `source must be "./plugin", got ${JSON.stringify(entry.source)}`);
     }
   }
+}
+
+// 1b. Install payload: development files stay outside plugin/, and plugin components stay inside it.
+for (const d of ['docs', '.github', 'scripts/validate']) {
+  if (exists(path.join(root, d))) err(`plugin/${d}`, 'development files must stay outside plugin/ (they would be copied into every install)');
+}
+// plugin/evals is only the git-ignored copy of evals/ that an eval run stages (claude plugin eval reads cases inside the plugin); it must never be committed.
+{
+  const tracked = spawnSync('git', ['ls-files', '--', 'plugin/evals'], { cwd: repo, encoding: 'utf8' });
+  if (!tracked.error && tracked.status === 0 && tracked.stdout.trim()) err('plugin/evals', 'is tracked by git: eval cases live in evals/ (an eval run copies them into plugin/evals, see evals/README.md)');
+}
+for (const f of ['validate.mjs', 'eval-select.mjs', 'eval-compare.mjs', 'trace-tokens.mjs']) {
+  if (exists(path.join(root, 'scripts', f))) err(`plugin/scripts/${f}`, 'development script must stay in scripts/ at the repository root');
+}
+for (const d of ['skills', 'hooks', 'agents', '.claude-plugin/plugin.json']) {
+  if (exists(path.join(repo, d))) err(d, 'plugin component at the repository root: it belongs in plugin/ (the marketplace source)');
+}
+for (const f of ['LICENSE']) {
+  if (!exists(path.join(root, f))) err(`plugin/${f}`, 'missing (the plugin copy must carry the license)');
+  else if (exists(path.join(repo, f)) && readText(path.join(root, f)) !== readText(path.join(repo, f))) err(`plugin/${f}`, `differs from ${f} at the repository root`);
 }
 
 // 2. Skills
@@ -104,13 +128,13 @@ if (hooksJson) {
   walk(hooksJson);
 }
 
-// 4b. Syntax check for hook and script modules (scripts/validate/ included)
-for (const dir of ['hooks', 'scripts', 'scripts/validate']) {
-  const abs = path.join(root, dir);
+// 4b. Syntax check for hook and script modules (plugin/hooks, plugin/scripts, plugin/scripts/maestro, and the dev scripts at the repository root)
+for (const [base, dir] of [[root, 'hooks'], [root, 'scripts'], [root, 'scripts/maestro'], [repo, 'scripts'], [repo, 'scripts/validate']]) {
+  const abs = path.join(base, dir);
   const files = exists(abs) ? fs.readdirSync(abs).filter((f) => f.endsWith('.mjs')).sort() : [];
   for (const f of files) {
     const res = spawnSync(process.execPath, ['--check', path.join(abs, f)], { encoding: 'utf8' });
-    if (res.status !== 0) err(`${dir}/${f}`, `syntax error: ${(res.stderr ?? '').split('\n')[0]}`);
+    if (res.status !== 0) err(`${base === root ? 'plugin/' : ''}${dir}/${f}`, `syntax error: ${(res.stderr ?? '').split('\n')[0]}`);
   }
 }
 if (!exists(path.join(root, 'hooks/rules.md'))) err('hooks/rules.md', 'missing');
@@ -118,7 +142,7 @@ if (!exists(path.join(root, 'hooks/rules.md'))) err('hooks/rules.md', 'missing')
 // 5. Cross-references
 const known = new Set([...skillDirs, ...agentFiles.map((f) => f.slice(0, -3))]);
 const refFiles = [
-  'README.md',
+  '../README.md',
   'hooks/rules.md',
   ...skillDirs.flatMap((d) => listMd(`skills/${d}`).map((f) => `skills/${d}/${f}`)),
   ...agentFiles.map((f) => `agents/${f}`),
@@ -129,16 +153,16 @@ for (const file of refFiles) {
   for (const m of text.matchAll(/orchestrator:([a-z][a-z0-9-]*)/g)) {
     if (!known.has(m[1])) {
       const line = text.slice(0, m.index).split('\n').length;
-      err(file, `unknown skill or agent "${m[1]}"`, line);
+      err(file.replace(/^\.\.\//, ''), `unknown skill or agent "${m[1]}"`, line);
     }
   }
 }
 
 // 6. README lists every skill as /orchestrator:<name>
-if (!exists(path.join(root, 'README.md'))) {
+if (!exists(path.join(repo, 'README.md'))) {
   err('README.md', 'missing README.md');
 } else {
-  const readme = readText(path.join(root, 'README.md'));
+  const readme = readText(path.join(repo, 'README.md'));
   for (const d of skillDirs) {
     const escaped = d.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
     if (!new RegExp(`/orchestrator:${escaped}(?![a-z0-9-])`).test(readme)) {
@@ -169,9 +193,10 @@ function readmeParity(text) {
 }
 
 // 7. Required files, headings, frontmatter flags, README version note
-for (const f of ['skills/on/modes.md', 'skills/on/reference.md', 'skills/learn/legacy.md', 'skills/status/caps.md', 'skills/learn/reference.md', 'skills/on/non-opus.md', 'CHANGELOG.md']) {
+for (const f of ['skills/on/modes.md', 'skills/on/reference.md', 'skills/learn/legacy.md', 'skills/status/caps.md', 'skills/learn/reference.md', 'skills/on/non-opus.md']) {
   if (!exists(path.join(root, f))) err(f, 'required file missing');
 }
+if (!exists(path.join(repo, 'CHANGELOG.md'))) err('CHANGELOG.md', 'required file missing');
 const headingChecks = [
   ['skills/team/SKILL.md', '## Budget'],
   ['skills/autopilot/SKILL.md', '## Budget'],
@@ -249,12 +274,12 @@ if (exists(path.join(root, helpFile))) {
 }
 // Exact version token: "Baru di 1.13.0" must not match "Baru di 1.13.01" or "Baru di 1.13.0-rc" (a trailing sentence period is fine).
 const readmeHasVersion = (text, v) => new RegExp(`Baru di ${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![0-9A-Za-z+-]|\\.[0-9A-Za-z])`).test(text);
-if (exists(path.join(root, 'README.md')) && plugin && !readmeHasVersion(readText(path.join(root, 'README.md')), String(plugin.version))) {
+if (exists(path.join(repo, 'README.md')) && plugin && !readmeHasVersion(readText(path.join(repo, 'README.md')), String(plugin.version))) {
   err('README.md', `missing "Baru di ${plugin.version}"`);
 }
 // A line that is exactly "### <version>" (trailing whitespace allowed) must exist in CHANGELOG.md.
 const changelogHasVersion = (text, v) => new RegExp(`^### ${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'm').test(text);
-if (exists(path.join(root, 'CHANGELOG.md')) && plugin && !changelogHasVersion(readText(path.join(root, 'CHANGELOG.md')), String(plugin.version))) {
+if (exists(path.join(repo, 'CHANGELOG.md')) && plugin && !changelogHasVersion(readText(path.join(repo, 'CHANGELOG.md')), String(plugin.version))) {
   err('CHANGELOG.md', `missing "### ${plugin.version}" entry`);
 }
 // pure in-memory checks of the matcher
@@ -314,9 +339,9 @@ if (exists(path.join(root, modesFile))) {
 
 // 7c. "Baru di" lines in README.md and CHANGELOG.md must be in strictly ascending version order (numeric: 1.10 > 1.9); "Juga di" lines are ignored
 for (const rel of ['README.md', 'CHANGELOG.md']) {
-  if (!exists(path.join(root, rel))) continue;
+  if (!exists(path.join(repo, rel))) continue;
   let prev = null;
-  readText(path.join(root, rel)).split(/\r?\n/).forEach((line, i) => {
+  readText(path.join(repo, rel)).split(/\r?\n/).forEach((line, i) => {
     const m = /^- Baru di (\d+(?:\.\d+){1,2})\b/.exec(line);
     if (!m) return;
     const cur = [...m[1].split('.').map(Number), 0].slice(0, 3);

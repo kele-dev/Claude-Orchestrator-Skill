@@ -7,7 +7,7 @@
       "name": "orchestrator",
       "description": "Token-saving orchestration: the main session plans, Haiku executes, Sonnet escalates.",
       "version": "1.17.0",
-      "source": "./",
+      "source": "./plugin",
       "author": { "name": "kele-dev" }
     },
     {

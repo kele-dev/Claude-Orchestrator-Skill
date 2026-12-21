@@ -6,7 +6,9 @@ import { pathToFileURL } from 'url';
 import { spawnSync } from 'child_process';
 
 export async function run(ctx) {
-const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
+// root: plugin/ (runtime scripts and hooks); repo: the repository root (dev scripts eval-select, eval-compare, trace-tokens, and evals/).
+const { root, repo, err, exists, readText, runHook, rmQuiet } = ctx;
+const listDirs = (rel) => ctx.listDirs(rel, repo);
 
 // 8b. Script smoke tests: digest.mjs and long-session.mjs
 {
@@ -388,7 +390,7 @@ const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
 {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-trace-'));
   try {
-    const tracePath = path.join(root, 'scripts', 'trace-tokens.mjs');
+    const tracePath = path.join(repo, 'scripts', 'trace-tokens.mjs');
     if (!exists(tracePath)) {
       err('scripts/trace-tokens.mjs', 'missing, cannot smoke test');
     } else {
@@ -451,7 +453,7 @@ const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
 {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-cmp-'));
   try {
-    const cmpPath = path.join(root, 'scripts', 'eval-compare.mjs');
+    const cmpPath = path.join(repo, 'scripts', 'eval-compare.mjs');
     if (!exists(cmpPath)) {
       err('scripts/eval-compare.mjs', 'missing, cannot smoke test');
     } else {
@@ -518,7 +520,8 @@ const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
 // 8f. Smoke tests: bad arguments are rejected with exit 2 and a message prefix
 {
   const bad = (script, args, prefix, stream = 'stdout') => {
-    const r = spawnSync(process.execPath, [path.join(root, 'scripts', script), ...args], { encoding: 'utf8', cwd: root });
+    const base = ['budget.mjs', 'digest.mjs'].includes(script) ? root : repo;
+    const r = spawnSync(process.execPath, [path.join(base, 'scripts', script), ...args], { encoding: 'utf8', cwd: root });
     const got = (r[stream] ?? '').split('\n')[0];
     if (r.status !== 2 || !got.startsWith(prefix)) err(`scripts/${script}`, `smoke "bad arg ${args.join(' ')}": expected exit 2 and "${prefix}", got exit ${r.status} "${got}"`);
   };
@@ -535,9 +538,9 @@ const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-branch-'));
   try {
     const J = JSON.stringify;
-    const cmpPath = path.join(root, 'scripts', 'eval-compare.mjs');
+    const cmpPath = path.join(repo, 'scripts', 'eval-compare.mjs');
     const budPath = path.join(root, 'scripts', 'budget.mjs');
-    const tracePath = path.join(root, 'scripts', 'trace-tokens.mjs');
+    const tracePath = path.join(repo, 'scripts', 'trace-tokens.mjs');
     const run = (script, args) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', cwd: root });
     const tr = path.join(d, 't.jsonl');
     fs.writeFileSync(tr, [{ type: 'system', subtype: 'init', model: 'm' }, { type: 'result', num_turns: 1, total_cost_usd: 0.1, result: 'x', modelUsage: { m: { inputTokens: 1000, outputTokens: 1000, cacheReadInputTokens: 50000, cacheCreationInputTokens: 48000 } } }].map((x) => J(x)).join('\n') + '\n');
@@ -585,17 +588,17 @@ const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
 
 // 8h. Smoke tests: scripts/eval-select.mjs picks eval cases from changed files
 {
-  const sel = (args) => spawnSync(process.execPath, [path.join(root, 'scripts', 'eval-select.mjs'), ...args], { encoding: 'utf8', cwd: root });
+  const sel = (args) => spawnSync(process.execPath, [path.join(repo, 'scripts', 'eval-select.mjs'), ...args], { encoding: 'utf8', cwd: repo });
   const lines = (r) => (r.stdout ?? '').split('\n').filter(Boolean);
-  for (const [f, want] of [['skills/status/SKILL.md', ['status-slash']], ['skills/help/SKILL.md', []], ['README.md', []], ['scripts/validate.mjs', []], ['scripts/validate/hooks-smoke.mjs', []], ['evals/README.md', []], ['scripts/budget.mjs', ['autopilot-budget-stop', 'status-slash']], ['evals/chat-terse/prompt.md', ['chat-terse']]]) {
+  for (const [f, want] of [['plugin/skills/status/SKILL.md', ['status-slash']], ['plugin/skills/help/SKILL.md', []], ['README.md', []], ['docs/prd/x.md', []], ['scripts/validate.mjs', []], ['scripts/validate/hooks-smoke.mjs', []], ['evals/README.md', []], ['plugin/scripts/budget.mjs', ['autopilot-budget-stop', 'status-slash']], ['evals/chat-terse/prompt.md', ['chat-terse']]]) {
     const r = sel(['--files', f]);
     if (r.status !== 0 || JSON.stringify(lines(r)) !== JSON.stringify(want)) err('scripts/eval-select.mjs', `smoke "select ${f}": expected [${want.join(', ')}] with exit 0, got exit ${r.status} [${lines(r).join(', ')}]`);
   }
-  // All case directories under evals/ (eval-select treats each as a case), and the subset whose touches prefixes cover agents/haiku-coder.md
+  // All case directories under evals/ (eval-select treats each as a case), and the subset whose touches prefixes cover plugin/agents/haiku-coder.md
   const evalCaseCount = listDirs('evals').filter((d) => d !== 'results').length;
-  const evalTouches = JSON.parse(fs.readFileSync(path.join(root, 'evals', 'touches.json'), 'utf8'));
-  const evalAgentCount = Object.keys(evalTouches).filter((c) => (evalTouches[c] ?? []).some((p) => 'agents/haiku-coder.md'.startsWith(p))).length;
-  for (const [f, n] of [['hooks/guard-edit.mjs', evalCaseCount], ['skills/init/SKILL.md', evalCaseCount], ['agents/haiku-coder.md', evalAgentCount], ['evals/touches.json', evalCaseCount], ['scripts/eval-compare.mjs', evalCaseCount], ['.github/workflows/eval.yml', evalCaseCount], ['scripts/plan-dag.mjs', evalCaseCount], ['scripts/digest.mjs', evalCaseCount], ['scripts/transcript.mjs', evalCaseCount]]) {
+  const evalTouches = JSON.parse(fs.readFileSync(path.join(repo, 'evals', 'touches.json'), 'utf8'));
+  const evalAgentCount = Object.keys(evalTouches).filter((c) => (evalTouches[c] ?? []).some((p) => 'plugin/agents/haiku-coder.md'.startsWith(p))).length;
+  for (const [f, n] of [['plugin/hooks/guard-edit.mjs', evalCaseCount], ['plugin/skills/init/SKILL.md', evalCaseCount], ['plugin/agents/haiku-coder.md', evalAgentCount], ['evals/touches.json', evalCaseCount], ['scripts/eval-compare.mjs', evalCaseCount], ['.github/workflows/eval.yml', evalCaseCount], ['plugin/scripts/plan-dag.mjs', evalCaseCount], ['plugin/scripts/digest.mjs', evalCaseCount], ['plugin/scripts/transcript.mjs', evalCaseCount], ['plugin/.claude-plugin/plugin.json', evalCaseCount], ['.claude-plugin/marketplace.json', evalCaseCount], ['plugin/LICENSE', evalCaseCount]]) {
     const r = sel(['--files', f]);
     if (r.status !== 0 || lines(r).length !== n) err('scripts/eval-select.mjs', `smoke "select ${f}": expected ${n} cases with exit 0, got exit ${r.status} and ${lines(r).length} cases`);
   }
@@ -609,13 +612,13 @@ const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
   if (emptyFiles.status !== 2 || lines(emptyFiles).includes('skip=true')) err('scripts/eval-select.mjs', `smoke "plan --files empty": expected exit 2 and no skip=true, got exit ${emptyFiles.status}`);
   const commaOnly = sel(['--files', ',']);
   if (commaOnly.status !== 2 || lines(commaOnly).includes('skip=true')) err('scripts/eval-select.mjs', `smoke "files comma-only": expected exit 2 and no skip=true, got exit ${commaOnly.status}`);
-  const allCases = Object.keys(JSON.parse(fs.readFileSync(path.join(root, 'evals', 'touches.json'), 'utf8'))).sort().join(',');
+  const allCases = Object.keys(JSON.parse(fs.readFileSync(path.join(repo, 'evals', 'touches.json'), 'utf8'))).sort().join(',');
   for (const [f, want] of [
     ['README.md', ['selected=', 'case=*', 'skip=true', 'partial=false']],
-    ['skills/status/SKILL.md', ['selected=status-slash', 'case=status-slash', 'skip=false', 'partial=true']],
-    ['skills/learn/SKILL.md', ['selected=on-learned-errors,on-learned-errors-write', 'case={on-learned-errors,on-learned-errors-write}', 'skip=false', 'partial=true']],
-    ['hooks/x.mjs', [`selected=${allCases}`, 'case=*', 'skip=false', 'partial=false']],
-    ['"hooks/x.mjs"', [`selected=${allCases}`, 'case=*', 'skip=false', 'partial=false']],
+    ['plugin/skills/status/SKILL.md', ['selected=status-slash', 'case=status-slash', 'skip=false', 'partial=true']],
+    ['plugin/skills/learn/SKILL.md', ['selected=on-learned-errors,on-learned-errors-write', 'case={on-learned-errors,on-learned-errors-write}', 'skip=false', 'partial=true']],
+    ['plugin/hooks/x.mjs', [`selected=${allCases}`, 'case=*', 'skip=false', 'partial=false']],
+    ['"plugin/hooks/x.mjs"', [`selected=${allCases}`, 'case=*', 'skip=false', 'partial=false']],
   ]) {
     const r = sel(['--files', f, '--plan']);
     if (r.status !== 0 || JSON.stringify(lines(r)) !== JSON.stringify(want)) err('scripts/eval-select.mjs', `smoke "plan ${f}": expected [${want.join(' | ')}] with exit 0, got exit ${r.status} [${lines(r).join(' | ')}]`);
@@ -625,7 +628,7 @@ const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
     try {
       fs.mkdirSync(path.join(tmp, 'scripts'));
       fs.mkdirSync(path.join(tmp, 'evals'));
-      fs.copyFileSync(path.join(root, 'scripts', 'eval-select.mjs'), path.join(tmp, 'scripts', 'eval-select.mjs'));
+      fs.copyFileSync(path.join(repo, 'scripts', 'eval-select.mjs'), path.join(tmp, 'scripts', 'eval-select.mjs'));
       fs.writeFileSync(path.join(tmp, 'evals', 'touches.json'), content);
       const r = spawnSync(process.execPath, [path.join(tmp, 'scripts', 'eval-select.mjs'), '--files', 'README.md', '--plan'], { encoding: 'utf8', cwd: tmp });
       if (r.status !== 2 || !(r.stderr ?? '').startsWith('eval-select: evals/touches.json is empty') || (r.stdout ?? '').includes('skip=true')) err('scripts/eval-select.mjs', `smoke "touches ${content}": expected exit 2 and the empty-map error, got exit ${r.status}`);
@@ -633,7 +636,7 @@ const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   }
-  if (spawnSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd: root }).status === 0) {
+  if (spawnSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd: repo }).status === 0) {
     const headNone = sel(['--base', 'HEAD']);
     if (headNone.status !== 0 || (headNone.stdout ?? '') !== '') err('scripts/eval-select.mjs', `smoke "select --base HEAD": expected exit 0 and empty output, got exit ${headNone.status}`);
     const headPlan = sel(['--base', 'HEAD', '--plan']);
@@ -647,9 +650,9 @@ const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
     try {
       fs.mkdirSync(path.join(tmp, 'scripts'));
       fs.mkdirSync(path.join(tmp, 'evals'));
-      fs.mkdirSync(path.join(tmp, 'skills', 'status'), { recursive: true });
-      fs.copyFileSync(path.join(root, 'scripts', 'eval-select.mjs'), path.join(tmp, 'scripts', 'eval-select.mjs'));
-      fs.copyFileSync(path.join(root, 'evals', 'touches.json'), path.join(tmp, 'evals', 'touches.json'));
+      fs.mkdirSync(path.join(tmp, 'plugin', 'skills', 'status'), { recursive: true });
+      fs.copyFileSync(path.join(repo, 'scripts', 'eval-select.mjs'), path.join(tmp, 'scripts', 'eval-select.mjs'));
+      fs.copyFileSync(path.join(repo, 'evals', 'touches.json'), path.join(tmp, 'evals', 'touches.json'));
       const git = (...a) => spawnSync('git', a, { cwd: tmp, encoding: 'utf8' });
       const commit = (msg) => {
         git('add', '-A');
@@ -659,11 +662,11 @@ const { root, err, exists, readText, runHook, rmQuiet, listDirs } = ctx;
       const sel = (args) => spawnSync(process.execPath, [path.join(tmp, 'scripts', 'eval-select.mjs'), ...args], { encoding: 'utf8', cwd: tmp });
       const lines = (r) => (r.stdout ?? '').split('\n').filter(Boolean);
       git('init', '-q');
-      fs.writeFileSync(path.join(tmp, 'skills', 'status', 'SKILL.md'), '---\nname: status\n---\n');
+      fs.writeFileSync(path.join(tmp, 'plugin', 'skills', 'status', 'SKILL.md'), '---\nname: status\n---\n');
       fs.writeFileSync(path.join(tmp, 'evals', 'README.md'), 'a\n');
       const first = commit('first');
       fs.mkdirSync(path.join(tmp, 'docs'));
-      git('mv', 'skills/status/SKILL.md', 'docs/moved.md');
+      git('mv', 'plugin/skills/status/SKILL.md', 'docs/moved.md');
       const second = commit('rename out of skills');
       fs.writeFileSync(path.join(tmp, 'evals', 'README.md'), 'b\n');
       const third = commit('docs only');

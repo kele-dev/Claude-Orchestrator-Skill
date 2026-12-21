@@ -4,6 +4,11 @@ Per-version release notes. The README keeps only the current version's "Baru di"
 
 ## English
 
+### Unreleased
+- Changed: the plugin moved into `plugin/` and the marketplace entry now uses `"source": "./plugin"`, so an install copies only the plugin (43 files, about 225 KB) instead of the whole repository (184 files, about 1.1 MB with docs, evals and dev scripts). Nothing changes for users: update as usual; the plugin's hooks and scripts are the same.
+- Tests: the validator checks the marketplace source, keeps docs, evals and dev scripts out of `plugin/` and plugin components out of the root, and requires `plugin/LICENSE` to match `LICENSE`; eval-select and `evals/touches.json` use `plugin/` paths.
+- CI: the eval workflow copies `evals/` into `plugin/evals/` and runs `claude plugin eval` in `plugin/` (the runner rejects an eval folder outside the plugin or a symlink to one).
+
 ### 1.17.0
 - Changed: small edits are made by the main session itself instead of a `haiku-coder` delegation. The edit guard allows main-session Edit/Write up to 2 files and 30 changed lines per user request (`ORCH_SMALL_FILES`, `ORCH_SMALL_LINES`), counted from the edit's old and new text; the UserPromptSubmit hook starts a new budget at every prompt. Not in team or autopilot mode; NotebookEdit and edits of unknown size are still denied. `ORCH_SMALL_EDIT=off` restores the old guard. The `orchestrator:on` short path, the session rules and the help text say the same.
 - Docs: the plugin description no longer says the main session never edits code.
