@@ -21,4 +21,4 @@ STATUS: SUCCESS | FAILED | NEEDS ARCHITECTURE DECISION | API ERROR
 ROOT CAUSE: one or two sentences, only when FAILED or on escalation
 FILES: plain list of changed files
 VERIFICATION: command + output summary (exact error if failed)
-NOTES: `-` unless something unexpected happened
+NOTES: only if something unexpected happened; omit otherwise

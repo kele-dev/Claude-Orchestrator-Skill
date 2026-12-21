@@ -1,7 +1,7 @@
 # Maestro workers (read on demand from `skills/maestro/SKILL.md`)
 
-## Routing by task type
-| Task type | Profile | Worker | Effort |
+## Routing and profiles
+| Task type | Profile | Worker | Default effort |
 |---|---|---|---|
 | Write or change code | `code` | codex | high |
 | Fix a known bug or failing check | `fix` | codex | medium |
@@ -9,14 +9,6 @@
 | Read and analyze files | `read` | gemini | medium |
 
 Gemini never writes files and never gets tools. It receives content on stdin only.
-
-## Profiles (default effort)
-| Profile | Worker | Default effort |
-|---|---|---|
-| `code` | codex | high |
-| `fix` | codex | medium |
-| `review` | gemini | high |
-| `read` | gemini | medium |
 
 ## Override order
 1. Call flag (`--effort`, `--model`, `--profile`), highest.

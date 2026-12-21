@@ -1,6 +1,6 @@
 ---
 name: on
-description: "Required for EVERY task that changes project code, tests, or config: the main session plans and verifies, makes small edits itself, haiku-coder executes the rest, sonnet-dev takes escalations. Manual: /orchestrator:on <task>."
+description: "Required for EVERY task that changes project files (code, tests, config, docs): the main session plans and verifies, makes small edits itself, haiku-coder executes the rest, sonnet-dev takes escalations. Manual: /orchestrator:on <task>."
 argument-hint: "[budget=<N>k] <task description>"
 ---
 
@@ -26,19 +26,18 @@ Otherwise -> **full path** (steps 1-6).
 Both paths: read only needed files, send subagents only relevant excerpts.
 
 ## Token rules (all paths)
-- Output over 80 lines and 4000 chars from Bash/PowerShell is auto-trimmed by a hook to error lines + last 30; put `# notrim` in the command to bypass. Still limit output yourself (Bash: `2>&1 | tail -n 30`; PowerShell: `2>&1 | Select-Object -Last 30`; or error/summary filters). A pipe hides the exit code: use `set -o pipefail` (Bash), `$LASTEXITCODE` (PowerShell), or judge from the summary line.
-- Project checks: if `<store>/verify.sh` exists (`<store>`: see `orchestrator:learn`), run it with the Bash tool (from PowerShell call Git Bash by full path, default `C:\Program Files\Git\bin\bash.exe`, never bare `bash`, which may be WSL; no bash: run `verify.ps1` with PowerShell) (prints `VERIFY: PASS|FAIL`) instead of ad-hoc commands; show its command lines to the user first if init or learn has not reported them.
-- Output of a command that exits non-zero is never trimmed by the hook (PostToolUseFailure cannot replace output): always pipe test/build output through a tail or filter (see above).
+- A hook trims Bash/PowerShell output over 80 lines and 4000 chars to its first lines, error lines and the last 30 (`ls`/`grep`/`find`/`head`/`tail` only above 300 lines; `git diff`/`git show`/`cat`/JSON only above 30000 chars); `# notrim` in the command bypasses it. It never trims a command that exits non-zero, so limit test/build output yourself (Bash: `2>&1 | tail -n 30`; PowerShell: `2>&1 | Select-Object -Last 30`; or error/summary filters). A pipe hides the exit code: use `set -o pipefail` (Bash), `$LASTEXITCODE` (PowerShell), or judge from the summary line.
+- Project checks: if `<store>/verify.sh` exists (`<store>`: see `orchestrator:learn`), run it with the Bash tool instead of ad-hoc commands; it prints `VERIFY: PASS|FAIL`. From PowerShell call Git Bash by full path (default `C:\Program Files\Git\bin\bash.exe`; never bare `bash`, which may be WSL); no bash: run `verify.ps1` with PowerShell. Show its command lines to the user first if init or learn has not reported them.
 - Large suites (output over ~80 lines): `haiku-coder` `TYPE: RUN`; ask for PASS/FAIL, failing test names, first error.
 - Dictate exact text (old -> new) only for edits <=~30 lines; for long content give a spec (sections, rules, 1-2 examples).
 - Explore cheaply: use the `Orchestrator store:` and `Lessons:` lines printed at session start; read `learned-map.md` first, open only files it points to. Explore agent (global rules): ask for an answer <=15 lines with file:line; never use an executor agent for searches.
-- Failing test/build: first check Known errors (reference.md "Token rules (situational)", read it before any TYPE: TRIAGE); if no match, trimmed failure to `haiku-coder` `TYPE: TRIAGE`; read only its report.
+- Failing test/build: first check Known errors (reference.md); if no match, trimmed failure to `haiku-coder` `TYPE: TRIAGE`; read only its report.
 - Start each `haiku-coder` brief with `TYPE: EDIT | CREATE | RUN | TRIAGE | SCAN | COMMIT | APPLY` (the agent knows the rules and report format).
 - Briefs: never paste text that already exists in a file or the PRD; give `path:line` and let the executor read it. Keep a full-path brief <= ~25 lines (short path: ~15).
 - COMMIT brief: the message is subject and body only, never with trailers in it; if your own instructions give a commit attribution line (e.g. Co-Authored-By), add it as a separate brief line `TRAILER: <that line>` so the commit credits the main session, not the executor.
-- Housekeeping due at the same time: ONE haiku-coder brief as ordered typed steps; format in reference.md (read it when housekeeping is due).
+- Housekeeping due at the same time: ONE haiku-coder brief as ordered typed steps (format: reference.md).
 - Turn economy: every main-session turn re-reads the whole context, so spend fewer turns. Put the diff review and the verify command in ONE shell call; send the next delegation in the same message as the passing verification's follow-up (plan update, housekeeping); never spend a turn on a status-only message; after launching background agents end the turn with one line and do not poll.
-- Fix brief for a unit whose agent finished this session: send it to that agent with SendMessage (rules in reference.md, read before any fix round).
+- Fix brief for a unit whose agent finished this session: send it to that agent with SendMessage (rules: reference.md).
 - Situational rules (incremental review snapshot, brief order, Known errors, housekeeping, reuse): reference.md "## Token rules (situational)"; read it when the first review group passes and more groups follow, and before a fix round, TRIAGE, or housekeeping.
 
 ## 1. UNDERSTAND & BRAINSTORM
@@ -58,7 +57,7 @@ One task = one delegation, sequential (not parallel if files overlap). Never del
 - Budget (`budget=<N>k` in the task arguments, optional): follow the Budget bullet in `modes.md` in this skill's folder (read it only when the argument is given); a group is one task of the plan (the short path is one group). On OVER start no new task, write a checkpoint per `orchestrator:resume`, and report status BUDGET with the script's line.
 
 ## 4. ESCALATION (do not skip tiers)
-Haiku fail -> fix brief, retry once (or straight to `sonnet-dev` if complex or 2 fails); Sonnet 2 fails or "NEEDS ARCHITECTURE DECISION" -> the main session rewrites the PRD/brief (not Opus-class: `opus-planner` diagnoses and rewrites), then at most one haiku-coder and one sonnet-dev attempt; still failing -> STOP and report. API/model errors: retry once, never escalate. Verify reports via `git diff` and re-run the check.
+Haiku fail -> fix brief, retry once; complex task or second Haiku fail -> `sonnet-dev`; Sonnet 2 fails or "NEEDS ARCHITECTURE DECISION" -> the main session rewrites the PRD/brief (not Opus-class: `opus-planner` diagnoses and rewrites), then at most one haiku-coder and one sonnet-dev attempt; still failing -> STOP and report. API/model errors never escalate: transient (timeout, 429, 5xx, overloaded) -> retry once; permanent (auth, unknown model, quota) -> stop and report. Verify reports via `git diff` and re-run the check.
 Details: `reference.md` (only when escalating past the first retry).
 
 ## 5. REVIEW per batch
