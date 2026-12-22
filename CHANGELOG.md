@@ -4,6 +4,10 @@ Per-version release notes. The README keeps only the current version's "Baru di"
 
 ## English
 
+### Unreleased
+- Fixed: the delegation ledger reads STATUS from the last SubagentHandback report in the agent transcript when the last message has none, and the LEDGER row counts one result per agent (its last known status).
+- Tests: smoke tests for the handback STATUS fallback and per-agent stats in the delegation ledger.
+
 ### 1.17.1
 - Changed: the plugin moved into `plugin/` and the marketplace entry now uses `"source": "./plugin"`, so an install copies only the plugin (43 files, about 225 KB) instead of the whole repository (184 files, about 1.1 MB with docs, evals and dev scripts). Nothing changes for users: update as usual; the plugin's hooks and scripts are the same.
 - Changed: `/orchestrator:init` runs only on the user's command or yes; Claude no longer starts it by itself in a project without a learned-map, it suggests it.

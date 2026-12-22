@@ -666,8 +666,8 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
         ['STATUS: API ERROR (rate limited)', 'API ERROR'],
         ['STATUS: FAILED - tests broke', 'FAILED'],
       ];
-      for (const [msg, want] of lenient) {
-        runHook('ledger.mjs', payload({ agent_type: 'orchestrator:haiku-coder', agent_id: 'a4', last_assistant_message: msg }), homeEnv);
+      for (const [i, [msg, want]] of lenient.entries()) {
+        runHook('ledger.mjs', payload({ agent_type: 'orchestrator:haiku-coder', agent_id: `a4-${i}`, last_assistant_message: msg }), homeEnv);
         const got = JSON.parse(ledgerLines().at(-1)).status;
         if (got !== want) err('hooks/ledger.mjs', `smoke "lenient STATUS": ${JSON.stringify(msg)} expected ${want}, got ${got}`);
       }
@@ -678,7 +678,7 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
         ['opus-reviewer', '1. finding\nSTATUS: PASS', 'PASS'],
         ['opus-planner', '# PRD\n**STATUS:** SUCCESS', 'SUCCESS'],
       ]) {
-        runHook('ledger.mjs', payload({ agent_type: `orchestrator:${tier}`, agent_id: 'a5', last_assistant_message: msg }), homeEnv);
+        runHook('ledger.mjs', payload({ agent_type: `orchestrator:${tier}`, agent_id: `a5-${tier}`, last_assistant_message: msg }), homeEnv);
         const got = JSON.parse(ledgerLines().at(-1)).status;
         if (got !== want) err('hooks/ledger.mjs', `smoke "phrase STATUS": ${tier} ${JSON.stringify(msg)} expected ${want}, got ${got}`);
       }
@@ -687,6 +687,52 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
       const stats = spawnSync(process.execPath, [path.join(root, 'hooks', 'ledger.mjs'), '--stats', store], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
       const wantStats = 'LEDGER: haiku-coder 3/6 pass, 2 unknown, 1 api error, sonnet-dev 0/1 pass, 1 unknown, opus-planner 1/1 pass, opus-reviewer 1/1 pass';
       if (stats.stdout.trim() !== wantStats) err('hooks/ledger.mjs', `smoke "stats": unexpected output "${stats.stdout.trim()}"`);
+
+      // STATUS falls back to the last SubagentHandback report in the agent transcript (last_assistant_message wins)
+      const hbDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-ledger-hb-'));
+      try {
+        const hbLine = (content) => JSON.stringify({ type: 'assistant', message: { content } }) + '\n';
+        const handback = (msg) => ({ type: 'tool_use', name: 'SubagentHandback', input: { message: msg } });
+        const transcript = path.join(hbDir, 'agent.jsonl');
+        fs.writeFileSync(transcript,
+          hbLine([handback('STATUS: FAILED')]) +
+          hbLine([handback('STATUS: SUCCESS\nFILES: x')]) +
+          JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'ok' }] } }) + '\n' +
+          hbLine([{ type: 'text', text: 'Report delivered.' }]));
+        const bashOnly = path.join(hbDir, 'bash.jsonl');
+        fs.writeFileSync(bashOnly, hbLine([{ type: 'tool_use', name: 'Bash', input: { message: 'STATUS: SUCCESS' } }]));
+        const hbCases = [
+          ['hb-text', payload({ agent_type: 'orchestrator:haiku-coder', agent_id: 'hb-text', last_assistant_message: 'Report delivered.', agent_transcript_path: transcript }), 'SUCCESS'],
+          ['hb-missing', payload({ agent_type: 'orchestrator:haiku-coder', agent_id: 'hb-missing', agent_transcript_path: transcript }), 'SUCCESS'],
+          ['hb-message-wins', payload({ agent_type: 'orchestrator:haiku-coder', agent_id: 'hb-wins', last_assistant_message: 'STATUS: FAILED', agent_transcript_path: transcript }), 'FAILED'],
+          ['hb-bash', payload({ agent_type: 'orchestrator:haiku-coder', agent_id: 'hb-bash', agent_transcript_path: bashOnly }), '?'],
+        ];
+        for (const [name, p, want] of hbCases) {
+          runHook('ledger.mjs', p, homeEnv);
+          const got = JSON.parse(ledgerLines().at(-1)).status;
+          if (got !== want) err('hooks/ledger.mjs', `smoke "handback STATUS": ${name} expected ${want}, got ${got}`);
+        }
+      } finally {
+        fs.rmSync(hbDir, { recursive: true, force: true });
+      }
+
+      // stats count one result per agent_id (last known status wins); empty agent_id records count separately
+      const statsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-ledger-stats-'));
+      try {
+        const rec = (tier, agent_id, status) => JSON.stringify({ ts: 'x', tier, status, agent_id }) + '\n';
+        fs.writeFileSync(path.join(statsDir, 'delegations.jsonl'),
+          rec('haiku-coder', 'h1', '?') + rec('haiku-coder', 'h1', 'SUCCESS') + rec('haiku-coder', 'h1', '?') +
+          rec('haiku-coder', 'h2', 'SUCCESS') + rec('haiku-coder', 'h2', 'FAILED') +
+          rec('haiku-coder', 'h3', '?') + rec('haiku-coder', 'h3', '?') +
+          rec('haiku-coder', 'h4', 'FAILED') + rec('haiku-coder', 'h4', 'API ERROR') +
+          rec('haiku-coder', '', 'SUCCESS') + rec('haiku-coder', '', 'SUCCESS') +
+          rec('sonnet-dev', 's1', 'FAILED') + rec('sonnet-dev', 's1', 'SUCCESS'));
+        const got = spawnSync(process.execPath, [path.join(root, 'hooks', 'ledger.mjs'), '--stats', statsDir], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } }).stdout.trim();
+        const wantPerAgent = 'LEDGER: haiku-coder 3/4 pass, 1 unknown, 1 api error, sonnet-dev 1/1 pass';
+        if (got !== wantPerAgent) err('hooks/ledger.mjs', `smoke "stats per agent": expected "${wantPerAgent}", got "${got}"`);
+      } finally {
+        fs.rmSync(statsDir, { recursive: true, force: true });
+      }
       // lock: none left after runs; a stale lock is removed; capping rewrites atomically and keeps the new record
       const lockFile = path.join(store, 'delegations.lock');
       if (fs.existsSync(lockFile)) err('hooks/ledger.mjs', 'smoke "ledger lock": delegations.lock remains after a run');
