@@ -1,12 +1,9 @@
 # orchestrator:on reference (read only when needed)
 
-## Step 2: PRD detail
-- PRD contents: goal, non-goals, data flow, schema/tables, endpoints, UI components, task list, acceptance tests per task, risks, assumptions. Concise but precise: Haiku must be able to work without guessing.
-- Small work: write the PRD in the conversation. Save it to `docs/prd/<slug>.md` only for a large PRD (>5 tasks, or touches data schema/auth/security).
-- Split the work into atomic tasks: max 5 files per task, each with a verification command that can be run.
-- State function names/signatures, rules/formulas, and example input -> output values.
-- Acceptance tests are written in this PRD, not by the executor.
-- Large PRD (>5 tasks, or touches data schema/auth/security) -> ask `opus-reviewer` to assess the PRD (the `docs/prd/<slug>.md` path if saved, otherwise paste the full PRD text into the brief) first, fix its findings, then execute.
+## Step 2: PRD detail (adds to SKILL.md step 2)
+- Also cover, where they apply: data flow, schema/tables, endpoints, UI components, acceptance tests per task.
+- Concise but precise: Haiku must be able to work without guessing.
+- `opus-reviewer` on a large PRD: give the saved `docs/prd/<slug>.md` path, or paste the full PRD text if it was not saved; fix its findings, then execute.
 
 ## Step 4: Escalation ladder (do not skip tiers)
 1. Haiku failed once -> diagnose first from the report + `git diff`:

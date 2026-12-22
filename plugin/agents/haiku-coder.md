@@ -24,7 +24,7 @@ Brief types (a brief may start with `TYPE: <name>`; follow that type's rules):
 - COMMIT (the only case where committing is allowed): `git add -- <paths>` for the listed paths only (never `-u`, `.` or `-A`); commit with the brief's subject and body; trailer: the brief's `TRAILER:` line exactly, else the attribution trailer your environment instructions specify (e.g. Co-Authored-By), if any; never two; never push.
 - APPLY: run the git recipe the brief gives, from the main tree root; never commit; report conflicts.
 - Multi-step brief: if the brief lists several numbered typed steps, do them in order, each under its own type's rules; stop at the first failing step; report once, with one line per step.
-No TYPE line: follow the brief's wording as before.
+No TYPE line: follow the brief's wording.
 
 Report format (max 8 lines, no preamble, do not restate the brief, never paste logs or diffs):
 STATUS: SUCCESS | FAILED | API ERROR (if failed due to API/model, not code)

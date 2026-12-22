@@ -1,7 +1,7 @@
 ---
 name: maestro
 description: Codex writes code, Gemini (Antigravity CLI) reads and reviews with no tools, Claude plans and verifies, under the orchestrator cost rules. Per-project opt-in. Only runs when the user types /orchestrator:maestro.
-argument-hint: "[setup | on | off | status] [effort=low|medium|high] [--dry-run] <task description>"
+argument-hint: "[setup | on | off | status] [effort=low|medium|high|xhigh] [--dry-run] <task description>"
 disable-model-invocation: true
 ---
 
@@ -24,6 +24,7 @@ Maestro is `orchestrator:on` with two workers. Every `orchestrator:on` rule appl
 - Each task gets a profile: `code`, `fix`, `review` or `read` (see `workers.md`).
 - Code-writing tasks always go to Codex.
 - Untracked files are copied into the Codex worktree base except secret-named or >5 MiB files not named in `--files` (listed in `skippedUntracked`); ignored files are visible only when named in `--files`.
+- A user `effort=<level>` overrides the profile effort: pass it as `--effort <level>` to every run (Codex accepts low, medium, high, xhigh; Gemini without a set model picks the one whose id ends in `-<level>`, else `-high`).
 - Show one routing table (task, worker, effort), then run without waiting (unless `--dry-run`, which stops here).
 
 ## 3. Delegate
@@ -38,7 +39,7 @@ Maestro is `orchestrator:on` with two workers. Every `orchestrator:on` rule appl
 
 ## 5. Review
 - `gemini --task <slug> --prompt <file> --profile review --diff HEAD`. The prompt file holds the review instructions; write it with Write into the briefs folder (`<store>/maestro/briefs/`). Read only the findings and the lines they point to, decide each. When files plus diff are too big, the runner falls back to the diff alone (`reduced: diff-only` in the summary; dropped files are in `skipped`).
-- Decision 6 for `opus-reviewer` (non-Opus main session): a Gemini PASS with no high finding replaces the final-diff pass. `opus-reviewer` still reviews the final diff when any of these holds: Gemini did not PASS (fails, quota, denied, timeout), Gemini found a high issue, the work has more than 5 tasks, or it touches schema, auth or security.
+- Non-Opus-class main session: a Gemini PASS with no high finding replaces the final-diff pass. `opus-reviewer` still reviews the final diff when any of these holds: Gemini did not PASS (fails, quota, denied, timeout), Gemini found a high issue, the work has more than 5 tasks, or it touches schema, auth or security.
 
 ## 6. Report
 - The `orchestrator:on` table plus a `worker` column (codex, gemini, haiku, sonnet).

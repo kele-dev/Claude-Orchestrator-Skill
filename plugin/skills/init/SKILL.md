@@ -1,6 +1,6 @@
 ---
 name: init
-description: "Maps a project in one cheap Haiku pass and writes the learned-map lesson with verified test/build/lint commands. Use on /orchestrator:init or at the first task in a project without a learned-map."
+description: "Maps a project in one cheap Haiku pass and writes the learned-map lesson with verified test/build/lint commands. Use on /orchestrator:init, or when the user agrees to map a project that has no learned-map (session start prints `Map: none`)."
 argument-hint: "[--refresh]"
 ---
 
@@ -23,10 +23,6 @@ The brief tells Haiku to read only top-level files that exist:
 
 Same delegation: also copy missing legacy topics (`legacy.md` in the `orchestrator:learn` folder; only if legacy files exist).
 
-## Errors
-- Haiku pass reports FAILED or an API error: retry once; if it fails again, report the error in one line and write nothing.
-- Zero verified commands: say so, write the map without a verify line, and do not create verify.sh.
-
 ## 3. Derive (same delegation)
 - Stack, key folders and their purpose, entry points.
 - Test, build, lint, and typecheck commands.
@@ -41,6 +37,10 @@ Same delegation: also copy missing legacy topics (`legacy.md` in the `orchestrat
 - Also write `<store>/verify.sh` (bash, LF line endings, portable to bash 3.2 on macOS): `set -o pipefail`; for each **verified** test/lint/typecheck command, capture its output (`2>&1`) and print `PASS <name>`, or on failure `FAIL <name>` followed by the last 15 lines of its output; end with one line `VERIFY: PASS (n/m)` or `VERIFY: FAIL (n/m)` and exit non-zero on any failure. No broken or not-run commands. Run it once and confirm the last line.
 - On Windows without Git Bash (check `C:\Program Files\Git\bin\bash.exe`), also write `<store>/verify.ps1` with the same checks and output format (`PASS`/`FAIL` lines, final `VERIFY:` line, non-zero exit on failure); `on` runs it with PowerShell when bash is missing.
 - Add one map line: `Verify: bash <absolute store path>/verify.sh`, using the absolute store path from the brief, never the literal `<store>` (counts toward the 20 lines).
+
+## Errors
+- Haiku pass reports FAILED or an API error: retry once; if it fails again, report the error in one line and write nothing.
+- Zero verified commands: say so, write the map without a verify line, and do not create verify.sh.
 
 ## 6. Report
 - The main session reads only the Haiku report and the written map.
