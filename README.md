@@ -152,7 +152,7 @@ If you previously installed via `install.ps1`, delete `haiku-coder.md`, `sonnet-
 - Peringatan sesi panjang: saran checkpoint dan sesi baru saat konteks tumbuh 120k token (lalu lagi di +250k dan +400k) atau setelah 30 delegasi. Matikan dengan `ORCH_LONG=off`; atur dengan `ORCH_LONG_TOKENS`, `ORCH_LONG_REPEAT`, `ORCH_LONG_BYTES`, `ORCH_LONG_DELEGATIONS`.
 - Pemotongan output: `ORCH_NO_TRIM=1` atau `# notrim` menampilkan output penuh; `ORCH_TRIM_TAIL` dan `ORCH_TRIM_ERRORS` mengatur baris yang disimpan.
 - `ORCH_STALE_DAYS` (default 14) mengatur kapan lesson atau checkpoint ditandai stale; `ORCH_STATE_DIR` memindahkan file state hook (default: dir pribadi per user di folder temp OS).
-- Baru di 1.17.0: edit kecil dikerjakan langsung oleh sesi utama tanpa delegasi ke `haiku-coder`: maks 2 file dan 30 baris berubah per permintaan (`ORCH_SMALL_FILES`, `ORCH_SMALL_LINES`), jatah dihitung ulang di setiap prompt; tidak berlaku di mode team dan autopilot, NotebookEdit dan edit yang ukurannya tak diketahui tetap ditolak; `ORCH_SMALL_EDIT=off` mengembalikan perilaku lama; daftar lengkap ada di [CHANGELOG.md](CHANGELOG.md).
+- Baru di 1.17.1: plugin pindah ke folder `plugin/`, sehingga instalasi hanya menyalin plugin (43 file, sekitar 225 KB), bukan seluruh repo; cara update tetap sama; `/orchestrator:init` hanya berjalan atas perintah atau persetujuan pengguna; penolakan rutin dari guard tidak lagi dijelaskan panjang ke pengguna; teks instruksi yang usang, bertentangan, atau ganda dirapikan; daftar lengkap ada di [CHANGELOG.md](CHANGELOG.md).
 Release notes per version: see [CHANGELOG.md](CHANGELOG.md).
 - Mode orkestrasi aktif otomatis di setiap sesi.
 
