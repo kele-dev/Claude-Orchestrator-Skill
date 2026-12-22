@@ -1,5 +1,5 @@
 ---
-model: claude-sonnet-5-5
+model: sonnet
 runs: 1
 max_turns: 60
 timeout_seconds: 1200
