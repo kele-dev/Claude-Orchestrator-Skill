@@ -4,8 +4,11 @@ Per-version release notes. The README keeps only the current version's "Baru di"
 
 ## English
 
-### Unreleased
+### 1.17.1
 - Changed: the plugin moved into `plugin/` and the marketplace entry now uses `"source": "./plugin"`, so an install copies only the plugin (43 files, about 225 KB) instead of the whole repository (184 files, about 1.1 MB with docs, evals and dev scripts). Nothing changes for users: update as usual; the plugin's hooks and scripts are the same.
+- Changed: `/orchestrator:init` runs only on the user's command or yes; Claude no longer starts it by itself in a project without a learned-map, it suggests it.
+- Changed: routine guard denies no longer tell the model to explain them to the user (the edit guard: only when the user asked for the edit itself). What the guards allow or deny is unchanged.
+- Fixed: stale, contradictory and duplicated instruction text in the skills, agent prompts and rules: the API-error rule is the same everywhere (transient: retry once; permanent: stop), the output-trim rules match the hook, and help points to the repository for the README and CHANGELOG.
 - Tests: the validator checks the marketplace source, keeps docs, evals and dev scripts out of `plugin/` and plugin components out of the root, and requires `plugin/LICENSE` to match `LICENSE`; eval-select and `evals/touches.json` use `plugin/` paths.
 - CI: the eval workflow copies `evals/` into `plugin/evals/` and runs `claude plugin eval` in `plugin/` (the runner rejects an eval folder outside the plugin or a symlink to one).
 
@@ -148,3 +151,4 @@ Per-version release notes. The README keeps only the current version's "Baru di"
 - Juga di 1.16.1 (perbaikan): basis worktree Codex maestro menyertakan file untracked (file bernama rahasia dan file di atas 5 MiB yang tidak disebut di `--files` dilewati dan dicatat di `skippedUntracked`), dan kegagalan snapshot menyebut error git-nya.
 - Juga di 1.16.1 (perubahan): ringkasan token maestro menghitung token input yang di-cache secara terpisah (Codex `cached_input_tokens`, Gemini `cache_read_tokens`); `input` tetap mencakupnya.
 - Baru di 1.17.0: edit kecil dikerjakan langsung oleh sesi utama tanpa delegasi ke `haiku-coder`: maks 2 file dan 30 baris berubah per permintaan (`ORCH_SMALL_FILES`, `ORCH_SMALL_LINES`), jatah dihitung ulang di setiap prompt; tidak berlaku di mode team dan autopilot, NotebookEdit dan edit yang ukurannya tak diketahui tetap ditolak; `ORCH_SMALL_EDIT=off` mengembalikan perilaku lama.
+- Baru di 1.17.1: plugin pindah ke folder `plugin/`, sehingga instalasi hanya menyalin plugin (43 file, sekitar 225 KB), bukan seluruh repo; cara update tetap sama; `/orchestrator:init` hanya berjalan atas perintah atau persetujuan pengguna; penolakan rutin dari guard tidak lagi dijelaskan panjang ke pengguna; teks instruksi yang usang, bertentangan, atau ganda dirapikan.
