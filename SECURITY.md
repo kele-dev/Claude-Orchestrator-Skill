@@ -12,6 +12,6 @@ Only the latest release is supported. Fixes land in a new release; update with `
 
 ## Known limits
 
-- The guards are advisory. The edit guard cannot see shell writes such as `sed -i` or `>`; see the guard limits in the README.
+- The guards are advisory. The edit guard cannot see shell writes such as `sed -i` or `>`; see the [guard limits](docs/hooks.md#guard-limits).
 - Hooks fail open: without Node 18+ on PATH they do nothing.
 - `verify.sh`, `verify.ps1` and the hook scripts run with your user's permissions.
