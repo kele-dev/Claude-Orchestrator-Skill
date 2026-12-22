@@ -1,3 +1,4 @@
 evals/results/
 evals/ci-result.json
 plugin/evals/
+.workflow/
