@@ -59,8 +59,8 @@ Every environment variable, with its default, is in [configuration.md](configura
 
 - SubagentStop hook: appends one line per delegation to `delegations.jsonl` in the project store.
 - STATUS is read from the agent's last message; if it has none, from the last `SubagentHandback` report in the agent transcript.
-- The status LEDGER row shows the pass rate per tier from that file, counting one result per agent (its last known status).
-- `unknown` means no STATUS line was found and `api error` means the agent reported `STATUS: API ERROR`; neither counts as a pass or a failure.
+- The status LEDGER row shows the pass rate per tier over the last 30 days from that file, counting one result per agent (its last known status).
+- `unknown` means no STATUS line was found, `api error` means the agent reported `STATUS: API ERROR`, and `findings` means a review (`STATUS: FINDINGS`) found problems; none of them counts as a pass or a failure.
 
 ## Guard limits
 

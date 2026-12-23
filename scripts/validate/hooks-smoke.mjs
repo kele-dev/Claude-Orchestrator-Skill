@@ -685,7 +685,7 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
 
       // API ERROR (and legacy "API" records) is neither a pass nor a failure
       const stats = spawnSync(process.execPath, [path.join(root, 'hooks', 'ledger.mjs'), '--stats', store], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } });
-      const wantStats = 'LEDGER: haiku-coder 3/6 pass, 2 unknown, 1 api error, sonnet-dev 0/1 pass, 1 unknown, opus-planner 1/1 pass, opus-reviewer 1/1 pass';
+      const wantStats = 'LEDGER: haiku-coder 3/6 pass, 2 unknown, 1 api error, sonnet-dev 0/1 pass, 1 unknown, opus-planner 1/1 pass, opus-reviewer 1/1 pass (last 30 days)';
       if (stats.stdout.trim() !== wantStats) err('hooks/ledger.mjs', `smoke "stats": unexpected output "${stats.stdout.trim()}"`);
 
       // STATUS falls back to the last SubagentHandback report in the agent transcript (last_assistant_message wins)
@@ -728,10 +728,35 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
           rec('haiku-coder', '', 'SUCCESS') + rec('haiku-coder', '', 'SUCCESS') +
           rec('sonnet-dev', 's1', 'FAILED') + rec('sonnet-dev', 's1', 'SUCCESS'));
         const got = spawnSync(process.execPath, [path.join(root, 'hooks', 'ledger.mjs'), '--stats', statsDir], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } }).stdout.trim();
-        const wantPerAgent = 'LEDGER: haiku-coder 3/4 pass, 1 unknown, 1 api error, sonnet-dev 1/1 pass';
+        const wantPerAgent = 'LEDGER: haiku-coder 3/4 pass, 1 unknown, 1 api error, sonnet-dev 1/1 pass (last 30 days)';
         if (got !== wantPerAgent) err('hooks/ledger.mjs', `smoke "stats per agent": expected "${wantPerAgent}", got "${got}"`);
       } finally {
         fs.rmSync(statsDir, { recursive: true, force: true });
+      }
+
+      // stats findings and window: FINDINGS is its own count; records older than 30 days are skipped (no ts is kept)
+      const winDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-ledger-window-'));
+      try {
+        const daysAgo = (d) => new Date(Date.now() - d * 86400000).toISOString();
+        const row = (o) => JSON.stringify(o) + '\n';
+        const runWin = () => spawnSync(process.execPath, [path.join(root, 'hooks', 'ledger.mjs'), '--stats', winDir], { encoding: 'utf8', cwd: root, env: { ...process.env, ...homeEnv } }).stdout.trim();
+        fs.writeFileSync(path.join(winDir, 'delegations.jsonl'),
+          row({ ts: daysAgo(0), tier: 'opus-reviewer', status: 'PASS', agent_id: 'r1' }) +
+          row({ ts: daysAgo(0), tier: 'opus-reviewer', status: 'FINDINGS', agent_id: 'r2' }) +
+          row({ ts: daysAgo(29), tier: 'opus-reviewer', status: 'FINDINGS', agent_id: 'r3' }) +
+          row({ ts: daysAgo(31), tier: 'opus-reviewer', status: 'PASS', agent_id: 'r4' }) +
+          row({ ts: daysAgo(31), tier: 'opus-reviewer', status: '?', agent_id: 'r5' }) +
+          row({ ts: daysAgo(31), tier: 'haiku-coder', status: 'FAILED', agent_id: 'h1' }) +
+          row({ tier: 'haiku-coder', status: 'SUCCESS', agent_id: 'h2' }));
+        const wantWin = 'LEDGER: haiku-coder 1/1 pass, opus-reviewer 1/1 pass, 2 findings (last 30 days)';
+        const gotWin = runWin();
+        if (gotWin !== wantWin) err('hooks/ledger.mjs', `smoke "stats findings and window": expected "${wantWin}", got "${gotWin}"`);
+        fs.writeFileSync(path.join(winDir, 'delegations.jsonl'), row({ ts: daysAgo(31), tier: 'haiku-coder', status: 'SUCCESS', agent_id: 'h3' }));
+        const wantOld = 'LEDGER: no delegations in the last 30 days';
+        const gotOld = runWin();
+        if (gotOld !== wantOld) err('hooks/ledger.mjs', `smoke "stats findings and window": expected "${wantOld}", got "${gotOld}"`);
+      } finally {
+        fs.rmSync(winDir, { recursive: true, force: true });
       }
       // lock: none left after runs; a stale lock is removed; capping rewrites atomically and keeps the new record
       const lockFile = path.join(store, 'delegations.lock');

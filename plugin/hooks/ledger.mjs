@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SubagentStop hook: appends one line per orchestrator delegation ({ts, tier, status, agent_id}) to <store>/delegations.jsonl, capped at 1000 lines once over 256 KB.
-// Stats mode: `node ledger.mjs --stats <store>` prints one LEDGER line with the pass rate per tier, counting one result per agent_id (its last known status).
+// Stats mode: `node ledger.mjs --stats <store>` prints one LEDGER line with the pass rate per tier over the last STATS_DAYS days, counting one result per agent_id (its last known status).
 // Store computation: lib.cachedStoreFor (per-session cache of lib.storeFor, primed by session-info and trim-output). Fails open: any error prints nothing and exits 0; never blocks.
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, fstatSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -13,6 +13,7 @@ const TIERS = ['haiku-coder', 'sonnet-dev', 'opus-planner', 'opus-reviewer'];
 const CAP_BYTES = 256 * 1024;
 const CAP_LINES = 1000;
 const NONE = 'LEDGER: no delegations';
+const STATS_DAYS = 30;
 
 
 const TAIL_BYTES = 1048576;
@@ -203,12 +204,15 @@ function record(input) {
   }
 }
 
-// Pass rate per tier from <store>/delegations.jsonl, one result per agent_id (last known status wins); bad lines and unknown tiers are skipped. "?" (no STATUS found) is unknown and
-// "API ERROR" (or a legacy "API" record) is an API error; neither counts as a pass or a failure.
+// Pass rate per tier from <store>/delegations.jsonl over the last STATS_DAYS days, one result per agent_id (last known status wins); bad lines and unknown tiers are skipped,
+// records older than the window are skipped (an unparseable ts is kept). "?" (no STATUS found) is unknown, "API ERROR" (or a legacy "API" record) is an API error and
+// "FINDINGS" (a review that found problems) is a findings count; none of them counts as a pass or a failure.
 function stats(dir) {
   if (typeof dir !== 'string' || dir === '') return 'LEDGER: unavailable (no store given)';
   const counts = new Map();
+  let skippedOld = 0;
   try {
+    const cutoff = Date.now() - STATS_DAYS * 24 * 60 * 60 * 1000;
     // agent_id -> record; a later '?' never replaces a stored status. Empty agent_id records are kept apart (keyed by line).
     const byAgent = new Map();
     let n = 0;
@@ -221,16 +225,23 @@ function stats(dir) {
         continue;
       }
       if (!TIERS.includes(r?.tier)) continue;
+      const t = Date.parse(r.ts);
+      if (!Number.isNaN(t) && t < cutoff) {
+        skippedOld++;
+        continue;
+      }
       const id = String(r.agent_id ?? '');
       const key = id === '' ? `#${n++}` : id;
       if (!byAgent.has(key) || r.status !== '?') byAgent.set(key, r);
     }
     for (const r of byAgent.values()) {
-      const c = counts.get(r.tier) ?? { pass: 0, decided: 0, unknown: 0, api: 0 };
+      const c = counts.get(r.tier) ?? { pass: 0, decided: 0, unknown: 0, api: 0, findings: 0 };
       if (r.status === '?') {
         c.unknown++;
       } else if (r.status === 'API ERROR' || r.status === 'API') {
         c.api++;
+      } else if (r.status === 'FINDINGS') {
+        c.findings++;
       } else {
         c.decided++;
         if (r.status === 'SUCCESS' || r.status === 'PASS') c.pass++;
@@ -243,9 +254,10 @@ function stats(dir) {
   const parts = TIERS.filter((t) => counts.has(t)).map((t) => {
     const c = counts.get(t);
     const head = c.decided > 0 ? `${c.pass}/${c.decided} pass` : 'n/a (no pass or fail recorded)';
-    return `${t} ${head}${c.unknown > 0 ? `, ${c.unknown} unknown` : ''}${c.api > 0 ? `, ${c.api} api error` : ''}`;
+    return `${t} ${head}${c.findings > 0 ? `, ${c.findings} findings` : ''}${c.unknown > 0 ? `, ${c.unknown} unknown` : ''}${c.api > 0 ? `, ${c.api} api error` : ''}`;
   });
-  return parts.length ? `LEDGER: ${parts.join(', ')}` : NONE;
+  if (parts.length) return `LEDGER: ${parts.join(', ')} (last ${STATS_DAYS} days)`;
+  return skippedOld > 0 ? `LEDGER: no delegations in the last ${STATS_DAYS} days` : NONE;
 }
 
 if (process.argv[2] === '--stats') {
