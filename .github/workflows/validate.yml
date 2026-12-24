@@ -18,7 +18,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # macos-26-intel avoids GitHub macOS arm64 hosted-runner capacity queue cancellations on macos-latest.
+        os: [ubuntu-latest, windows-latest, macos-26-intel]
         node: [22]
         include:
           - { os: ubuntu-latest, node: 18 }
