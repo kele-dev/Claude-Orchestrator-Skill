@@ -244,6 +244,60 @@ const { root, err, exists, readText, runHook, rmQuiet, trimPayload, sessionInfo,
     }
   }
   {
+    // Session opened in a parent folder of the repo: docs/prd/ of a nested git repo (or its worktree) is writable, any other nested docs/prd/ is not.
+    // Each call is a 350-line Write, over the small-edit budget, so only the PRD rule can allow it.
+    const parent = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'orch-nested-')));
+    const nstate = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-nested-state-'));
+    try {
+      const repo = path.join(parent, 'My-Repo');
+      const mk = (...p) => fs.mkdirSync(path.join(...p), { recursive: true });
+      mk(repo, '.git');
+      mk(repo, 'packages', 'app');
+      mk(repo, '.claude', 'worktrees', 'w1');
+      mk(repo, '.claude', 'worktrees', 'w2');
+      fs.writeFileSync(path.join(repo, '.claude', 'worktrees', 'w1', '.git'), 'gitdir: ../../../.git/worktrees/w1\n');
+      mk(parent, 'plain');
+      const content = 'line\n'.repeat(350);
+      let n = 0;
+      const write = (file, cwd = parent) => guard(file, {
+        tool_name: 'Write', tool_input: { file_path: file, content }, cwd, session_id: `smoke-nested-${process.pid}-${++n}`,
+      }, { CLAUDE_PROJECT_DIR: parent, ORCH_STATE_DIR: nstate });
+      const prd = path.join(repo, 'docs', 'prd', 'usage.md');
+      const cases = [
+        ['repo docs/prd allowed', prd, false],
+        ['relative path from the repo allowed', path.join('docs', 'prd', 'usage.md'), false, repo],
+        ['worktree with .git file allowed', path.join(repo, '.claude', 'worktrees', 'w1', 'docs', 'prd', 'x.md'), false],
+        ['worktree without .git allowed', path.join(repo, '.claude', 'worktrees', 'w2', 'docs', 'prd', 'x.md'), false],
+        ['repo source file denied', path.join(repo, 'src', 'x.js'), true],
+        ['docs/prd deeper in the repo denied', path.join(repo, 'packages', 'app', 'docs', 'prd', 'x.md'), true],
+        ['docs/prd in a folder without .git denied', path.join(parent, 'plain', 'docs', 'prd', 'x.md'), true],
+        ['docs/prd-like folder denied', path.join(repo, 'docs', 'prd-old', 'x.md'), true],
+        ['traversal out of docs/prd denied', [repo, 'docs', 'prd', '..', '..', 'src', 'x.js'].join(path.sep), true],
+      ];
+      if (process.platform === 'win32') {
+        cases.push(
+          ['forward slashes allowed', prd.replace(/\\/g, '/'), false],
+          ['lowercase path and drive letter allowed', prd.toLowerCase(), false],
+          ['uppercase path allowed', prd.toUpperCase(), false],
+          ['lowercase source file denied', path.join(repo, 'src', 'x.js').toLowerCase(), true],
+        );
+      }
+      for (const [name, file, deny, cwd] of cases) {
+        const g = write(file, cwd);
+        if (!g) continue;
+        if (deny && !g.stdout.includes('"permissionDecision":"deny"')) err('hooks/guard-edit.mjs', `smoke "guard nested: ${name}": expected deny`);
+        if (!deny && (g.status !== 0 || g.stdout.trim() !== '')) err('hooks/guard-edit.mjs', `smoke "guard nested: ${name}": expected allow (empty stdout), got ${g.stdout.slice(0, 160)}`);
+      }
+      // the project root being a git repo itself does not open a docs/prd/ deeper inside it
+      mk(parent, '.git');
+      const g = write(path.join(parent, 'plain', 'docs', 'prd', 'x.md'));
+      if (g && !g.stdout.includes('"permissionDecision":"deny"')) err('hooks/guard-edit.mjs', 'smoke "guard nested: subfolder of a root repo": expected deny');
+    } finally {
+      fs.rmSync(parent, { recursive: true, force: true });
+      fs.rmSync(nstate, { recursive: true, force: true });
+    }
+  }
+  {
     // IC-093: 3 denials in a row add the stop hint; an allowed main-thread edit resets the streak
     const sid = `smoke-streak-${process.pid}-${Date.now()}`;
     // IC-140: the counter lives in a private state dir (ORCH_STATE_DIR), not the shared temp dir

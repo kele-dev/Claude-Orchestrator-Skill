@@ -3,6 +3,7 @@
 // except small direct edits: per user request, the main session may Edit/Write at most ORCH_SMALL_FILES files (default 2)
 // with at most ORCH_SMALL_LINES changed lines in total (default 30). The budget is kept in the private state dir and reset by
 // the UserPromptSubmit hook (long-session.mjs). Not in team or autopilot mode; NotebookEdit never counts as small. ORCH_SMALL_EDIT=off: always deny.
+// docs/prd/ at the top of the project, or of a git repo inside it (session opened in a parent folder), is always allowed.
 // Fails open on malformed input or hook errors (prints nothing, exits 0). Default mode is "on": no on/off info, or an unreadable transcript, means edits are denied
 // unless they fit the small-edit budget; when the budget cannot be tracked (no session id, no state dir, size unknown) the edit is denied.
 // Counts consecutive main-session denials per session in the private state dir (lib stateDir); from the 3rd on, the deny reason tells the model to stop retrying. An allowed main-session call resets the count.
@@ -20,7 +21,7 @@ readStdin((raw) => {
     if (verdict.deny) {
       const target = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
       const streak = bumpDenyStreak(input);
-      let reason = `orchestrator: the main session must not edit ${target} (project file). ${verdict.why} Delegate this change to orchestrator:haiku-coder. docs/prd/ is writable: the main session may Write/Edit PRD files there itself (e.g. a PRD from orchestrator:opus-planner). Only the user can turn this guard off, by typing /orchestrator:off (the model cannot call it) or setting ORCH_GUARD=off. If the user asked you to make this edit yourself, tell them why in one line, in their language.`;
+      let reason = `orchestrator: the main session must not edit ${target} (project file). ${verdict.why} Delegate this change to orchestrator:haiku-coder. docs/prd/ is writable (at the top of the project or of a git repo inside it): the main session may Write/Edit PRD files there itself (e.g. a PRD from orchestrator:opus-planner). Only the user can turn this guard off, by typing /orchestrator:off (the model cannot call it) or setting ORCH_GUARD=off. If the user asked you to make this edit yourself, tell them why in one line, in their language.`;
       if (streak >= DENY_STREAK) reason += ` This is denial ${streak} in a row: stop retrying edits; delegate the change to orchestrator:haiku-coder or ask the user how to proceed.`;
       process.stdout.write(JSON.stringify({
         hookSpecificOutput: {
@@ -77,6 +78,19 @@ function resetDenyStreak(input) {
   }
 }
 
+// docs/prd/ of a repo (or of one of its .claude/worktrees), relative to the repo top.
+const PRD_REL = /^(\.claude\/worktrees\/[^/]+\/)?docs\/prd\//;
+
+// True when abs is in docs/prd/ of the closest git repo between it and the project root: the session may be opened in a
+// parent folder of the repo. A docs/prd/ deeper inside that repo, or in a folder without .git (dir, or file in a worktree), is not a PRD dir.
+function isNestedRepoPrd(abs, root) {
+  const file = normalize(abs);
+  for (let dir = path.dirname(abs); normalize(dir).startsWith(root + '/'); dir = path.dirname(dir)) {
+    if (fs.existsSync(path.join(dir, '.git'))) return PRD_REL.test(file.slice(normalize(dir).length + 1));
+  }
+  return false;
+}
+
 // { deny: false } or { deny: true, why } (why: one sentence on the small-edit budget for the deny reason).
 function decide(input) {
   const allow = { deny: false };
@@ -92,8 +106,7 @@ function decide(input) {
   const inside = file === root || file.startsWith(root + '/');
   if (!inside) return allow;
 
-  const rel = file.slice(root.length + 1);
-  if (/^(\.claude\/worktrees\/[^/]+\/)?docs\/prd\//.test(rel)) return allow;
+  if (PRD_REL.test(file.slice(root.length + 1)) || isNestedRepoPrd(path.resolve(input.cwd, target), root)) return allow;
 
   const mode = currentMode(input.transcript_path);
   if (mode === 'off') return allow;

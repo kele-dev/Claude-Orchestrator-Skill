@@ -17,7 +17,7 @@ readStdin((raw) => {
         hookSpecificOutput: {
           hookEventName: 'PreToolUse',
           permissionDecision: 'deny',
-          permissionDecisionReason: `orchestrator: ${missing} does not exist yet. Save the PRD first (the main session may Write to docs/prd/), confirm with ls, then launch orchestrator:opus-reviewer. Set ORCH_GUARD=off to bypass.`,
+          permissionDecisionReason: `orchestrator: ${missing} does not exist yet. Save the PRD first (the main session may Write to docs/prd/), confirm with ls, then launch orchestrator:opus-reviewer; name a PRD in a repo below the session folder by its full path. Set ORCH_GUARD=off to bypass.`,
         },
       }));
     }
