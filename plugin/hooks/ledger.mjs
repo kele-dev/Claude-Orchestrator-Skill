@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SubagentStop hook: appends one line per orchestrator delegation ({ts, tier, status, agent_id}) to <store>/delegations.jsonl, capped at 1000 lines once over 256 KB.
-// Stats mode: `node ledger.mjs --stats <store>` prints one LEDGER line with the pass rate per tier.
+// Stats mode: `node ledger.mjs --stats <store>` prints one LEDGER line with the pass rate per tier, counting one result per agent_id (its last known status).
 // Store computation: lib.cachedStoreFor (per-session cache of lib.storeFor, primed by session-info and trim-output). Fails open: any error prints nothing and exits 0; never blocks.
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, fstatSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -17,8 +17,9 @@ const NONE = 'LEDGER: no delegations';
 
 const TAIL_BYTES = 1048576;
 
-// Text of the last assistant entry in a JSONL transcript (reads at most the last TAIL_BYTES); '' when none.
-function lastAssistantText(path) {
+// Scans assistant entries of a JSONL transcript newest first (reads at most the last TAIL_BYTES); returns the first
+// non-null pick(message.content), else ''.
+function lastAssistant(path, pick) {
   if (typeof path !== 'string' || path === '') return '';
   let fd = null;
   try {
@@ -36,10 +37,8 @@ function lastAssistantText(path) {
         continue;
       }
       if (entry?.type !== 'assistant') continue;
-      const content = entry.message?.content;
-      if (typeof content === 'string') return content;
-      if (!Array.isArray(content)) return '';
-      return content.filter((p) => p?.type === 'text' && typeof p.text === 'string').map((p) => p.text).join('\n');
+      const picked = pick(entry.message?.content);
+      if (picked !== null) return picked;
     }
   } catch (e) {
     dbg(e);
@@ -47,6 +46,27 @@ function lastAssistantText(path) {
     if (fd !== null) closeSync(fd);
   }
   return '';
+}
+
+// Text of the last assistant entry; '' when none.
+function lastAssistantText(path) {
+  return lastAssistant(path, (content) => {
+    if (typeof content === 'string') return content;
+    if (!Array.isArray(content)) return '';
+    return content.filter((p) => p?.type === 'text' && typeof p.text === 'string').map((p) => p.text).join('\n');
+  });
+}
+
+// input.message of the last SubagentHandback tool_use in the last assistant entry that has one; '' when none.
+function lastHandback(path) {
+  return lastAssistant(path, (content) => {
+    if (!Array.isArray(content)) return null;
+    for (let i = content.length - 1; i >= 0; i--) {
+      const p = content[i];
+      if (p?.type === 'tool_use' && p.name === 'SubagentHandback' && typeof p.input?.message === 'string') return p.input.message;
+    }
+    return null;
+  });
 }
 
 const LOCK_WAIT_MS = 500;
@@ -151,13 +171,18 @@ function statusOf(rest) {
   return words.split(' ')[0];
 }
 
+// Status of the last STATUS line in text; '' when none.
+function findStatus(text) {
+  const ms = [...String(text).matchAll(/^[ \t>*_-]*STATUS[ \t*_]*:[ \t*_]*([A-Za-z_][^\r\n]*)/gim)];
+  return ms.length ? statusOf(ms[ms.length - 1][1]) : '';
+}
+
 function record(input) {
   const tier = String(input?.agent_type ?? '').replace(/^orchestrator:/, '');
   if (!TIERS.includes(tier)) return;
   const cwd = typeof input?.cwd === 'string' && input.cwd !== '' ? input.cwd : process.cwd();
   const text = typeof input?.last_assistant_message === 'string' ? input.last_assistant_message : lastAssistantText(input?.agent_transcript_path);
-  const ms = [...String(text).matchAll(/^[ \t>*_-]*STATUS[ \t*_]*:[ \t*_]*([A-Za-z_][^\r\n]*)/gim)];
-  const status = ms.length ? statusOf(ms[ms.length - 1][1]) : '?';
+  const status = findStatus(text) || findStatus(lastHandback(input?.agent_transcript_path)) || '?';
 
   const store = cachedStoreFor(cwd, input?.session_id);
   mkdirSync(store, { recursive: true });
@@ -178,12 +203,15 @@ function record(input) {
   }
 }
 
-// Pass rate per tier from <store>/delegations.jsonl; bad lines and unknown tiers are skipped. "?" (no STATUS found) is unknown and
+// Pass rate per tier from <store>/delegations.jsonl, one result per agent_id (last known status wins); bad lines and unknown tiers are skipped. "?" (no STATUS found) is unknown and
 // "API ERROR" (or a legacy "API" record) is an API error; neither counts as a pass or a failure.
 function stats(dir) {
   if (typeof dir !== 'string' || dir === '') return 'LEDGER: unavailable (no store given)';
   const counts = new Map();
   try {
+    // agent_id -> record; a later '?' never replaces a stored status. Empty agent_id records are kept apart (keyed by line).
+    const byAgent = new Map();
+    let n = 0;
     for (const line of readFileSync(join(dir, 'delegations.jsonl'), 'utf8').split('\n')) {
       if (line.trim() === '') continue;
       let r;
@@ -193,6 +221,11 @@ function stats(dir) {
         continue;
       }
       if (!TIERS.includes(r?.tier)) continue;
+      const id = String(r.agent_id ?? '');
+      const key = id === '' ? `#${n++}` : id;
+      if (!byAgent.has(key) || r.status !== '?') byAgent.set(key, r);
+    }
+    for (const r of byAgent.values()) {
       const c = counts.get(r.tier) ?? { pass: 0, decided: 0, unknown: 0, api: 0 };
       if (r.status === '?') {
         c.unknown++;

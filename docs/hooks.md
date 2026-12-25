@@ -58,7 +58,8 @@ Every environment variable, with its default, is in [configuration.md](configura
 ## Delegation ledger
 
 - SubagentStop hook: appends one line per delegation to `delegations.jsonl` in the project store.
-- The status LEDGER row shows the pass rate per tier from that file.
+- STATUS is read from the agent's last message; if it has none, from the last `SubagentHandback` report in the agent transcript.
+- The status LEDGER row shows the pass rate per tier from that file, counting one result per agent (its last known status).
 - `unknown` means no STATUS line was found and `api error` means the agent reported `STATUS: API ERROR`; neither counts as a pass or a failure.
 
 ## Guard limits
