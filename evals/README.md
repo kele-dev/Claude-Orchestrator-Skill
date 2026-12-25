@@ -22,8 +22,8 @@ Each case is a directory `<case>/` containing:
 - The eval job gives the agent Bash, so it can read ANTHROPIC_API_KEY: store a dedicated low-limit key as the repository secret.
 2. Go to Actions -> eval -> Run workflow, or run `gh workflow run eval.yml -f case='*'`.
 3. Results are in the `eval-results` artifact. A step scans the results for the API key first; if it finds the key, the artifact is not uploaded.
-4. Case `on-sonnet-guardrails` checks the rules for a non-Opus-class main session. Its `prompt.md` pins `model: claude-sonnet-5-5`; whether that overrides `--model` is not documented, so also run it with `gh workflow run eval.yml -f case='on-sonnet-*' -f model=claude-sonnet-5-5`.
-5. Case `autopilot-budget-stop` and case `on-learned-errors` need Bash. Case `on-learned-errors` writes a lesson into the runner's `$HOME/.claude/orchestrator/<key>/`; delete it after a local run. Run `on-sonnet-prd-save` with `-f model=claude-sonnet-5-5`. `hooks/guard-review.mjs` only blocks `opus-reviewer` when the `docs/prd/*.md` file named in its prompt does not exist (smoke-tested in `scripts/validate.mjs`); it does not check order. Reviewer-after-PRD ordering is graded with `tool_order` in `on-sonnet-prd-save/graders/review-after-prd.md`.
+4. Case `on-sonnet-guardrails` checks the rules for a non-Opus-class main session. Its `prompt.md` pins `model: sonnet`; whether that overrides `--model` is not documented, so also run it with `gh workflow run eval.yml -f case='on-sonnet-*' -f model=sonnet`.
+5. Case `autopilot-budget-stop` and case `on-learned-errors` need Bash. Case `on-learned-errors` writes a lesson into the runner's `$HOME/.claude/orchestrator/<key>/`; delete it after a local run. Run `on-sonnet-prd-save` with `-f model=sonnet`. `hooks/guard-review.mjs` only blocks `opus-reviewer` when the `docs/prd/*.md` file named in its prompt does not exist (smoke-tested in `scripts/validate.mjs`); it does not check order. Reviewer-after-PRD ordering is graded with `tool_order` in `on-sonnet-prd-save/graders/review-after-prd.md`.
 6. Cases added in 1.11.0: `team-parallel` (team lanes), `on-learned-errors-write` (lesson save after a verified fix; writes into `$HOME/.claude/orchestrator/<key>/` like `on-learned-errors`, delete after a local run), `delegation-startup` (per-delegation fixed token cost; `--ablation none --runs 2`), `chat-terse` (reply length; compare against a plugin copy without the terse sentence in `hooks/rules.md`), `plain-edit-ablation` (plugin value; run with `--ablation with-without`). Token rows: `node scripts/trace-tokens.mjs <result.json> --md`.
 
 ## Run locally (Linux/macOS)
@@ -32,7 +32,7 @@ Each case is a directory `<case>/` containing:
 
 ```sh
 rm -rf plugin/evals && cp -R evals plugin/evals && cd plugin
-claude plugin eval . --case "*" --runs 1 --ablation none --scaffold --trust-plugin --allow-tools Bash Edit Write --model claude-opus-5-5 --judge-model claude-haiku-5-5 --max-cost-usd 3 --no-publish --json evals/ci-result.json
+claude plugin eval . --case "*" --runs 1 --ablation none --scaffold --trust-plugin --allow-tools Bash Edit Write --model opus --judge-model haiku --max-cost-usd 3 --no-publish --json evals/ci-result.json
 ```
 
 ## Windows limitations
@@ -51,7 +51,7 @@ Results go to `plugin/evals/results/` (and `evals/results/` from older runs); bo
 ## Grader notes
 
 - `tool_used`/`tool_order` scope as confirmed by R1: count tool calls of the main session and of subagents (CLI 2.1.317); for main-session-only checks use `regex` with `target: trace` and `"parent_tool_use_id":null` (examples: `team-parallel/graders/no-main-edit.md`, `on-sonnet-prd-save/graders/prd-write-main.md`).
-- The Claude Code version pinned in `.github/workflows/eval.yml` and the version the trace fields were measured on (2.1.317) must move together.
+- The trace fields above were measured on CLI 2.1.317 and are not yet re-checked on the pinned 2.1.355; check the `tool_used`/`tool_order` graders on the next eval run.
 - Since the direct small-edit change (1.17.0), `on-small-edit` grades the opposite: `main-edit` (the main session edited the files) and `direct` (no `haiku-coder` delegation); `plain-edit-ablation` `direct` is the with-arm check. Not yet run live.
 - `no-main-edit` graders in `on-small-edit` and `on-sonnet-guardrails` were converted to trace-based (`regex`, `target: trace`) in 1.11.0; they previously failed on correct delegation (see R1, main 0 Edit, subagent 2). Verified live: R1b `on-small-edit` PASS (all 4 graders); before the fix, R1 failed with "Edit called 2x" (main 0, subagent 2).
 - `target: trace` pilot: R9 `prd-write-main` grader true, local regex true; R4 `no-main-edit` grader true, local regex true. They agree on positive and negative-absent cases only; a negative-hit case was not seen.
@@ -116,7 +116,9 @@ The CI step runs only when `evals/baseline.json` exists. There is no schedule tr
 
 ## Claude Code version in CI
 
-The eval workflow installs a pinned Claude Code CLI: `npm install -g --prefer-offline @anthropic-ai/claude-code@2.1.317`. It was pinned in 1.14.0 (IC-081). No token baseline has been measured with this version yet (IC-019). The validator fails when this pin and the one in `.github/workflows/eval.yml` differ. To update: change the version in both files together, run the `eval` workflow once, and refresh `evals/baseline.json` if token counts moved.
+The eval workflow installs a pinned Claude Code CLI: `npm install -g --prefer-offline @anthropic-ai/claude-code@2.1.355`. It was pinned in 1.14.0 (IC-081) and raised to 2.1.355 because the Opus 5.6 and Sonnet 5.6 aliases need 2.1.354 or later. No token baseline has been measured with this version yet (IC-019). The validator fails when this pin and the one in `.github/workflows/eval.yml` differ. To update: change the version in both files together, run the `eval` workflow once, and refresh `evals/baseline.json` if token counts moved.
+
+- Model names are aliases (`opus`, `sonnet`, `haiku`), so eval runs follow new model releases. Pass a full id with `-f model=` to hold a version. `eval-compare` sees only the alias, so refresh `evals/baseline.json` after a model release; a new model may also need a newer CLI pin.
 
 ## Run only affected cases
 

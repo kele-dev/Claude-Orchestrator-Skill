@@ -18,7 +18,7 @@ on:
       model:
         description: "main-session model"
         type: string
-        default: "claude-opus-5-5"
+        default: "opus"
       max_cost_usd:
         description: "cost cap in USD (above 0, at most 20)"
         type: string
@@ -45,7 +45,7 @@ jobs:
           BASE: ${{ inputs.changed_since }}
           CASE_IN: ${{ inputs.case }}
         run: |
-          RUNS=${RUNS:-1}; MAX_COST=${MAX_COST:-3}; MODEL=${MODEL:-claude-opus-5-5}; CASE_IN=${CASE_IN:-*}
+          RUNS=${RUNS:-1}; MAX_COST=${MAX_COST:-3}; MODEL=${MODEL:-opus}; CASE_IN=${CASE_IN:-*}
           case "$RUNS" in ''|*[!0-9]*|0*) echo "::error::runs must be a whole number of at least 1, got '$RUNS'"; exit 1;; esac
           [ "$RUNS" -le 10 ] 2>/dev/null || { echo "::error::runs must be at most 10, got '$RUNS'"; exit 1; }
           re='^[0-9]+(\.[0-9]+)?$'
@@ -53,7 +53,7 @@ jobs:
           awk -v c="$MAX_COST" 'BEGIN{exit !(c>0)}' || { echo "::error::max_cost_usd must be above 0"; exit 1; }
           awk -v c="$MAX_COST" 'BEGIN{exit !(c<=20)}' || { echo "::error::max_cost_usd must be at most 20, got '$MAX_COST'"; exit 1; }
           re='^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$'
-          [[ $MODEL =~ $re ]] || { echo "::error::model must be a model id such as claude-opus-5-5, got '$MODEL'"; exit 1; }
+          [[ $MODEL =~ $re ]] || { echo "::error::model must be a model alias or id such as opus or claude-opus-5-6, got '$MODEL'"; exit 1; }
           re='^[A-Za-z0-9][A-Za-z0-9._/~^@-]{0,199}$'
           [ -z "$BASE" ] || [[ $BASE =~ $re ]] || { echo "::error::changed_since must be a git ref such as main or HEAD~3, got '$BASE'"; exit 1; }
           re='^[A-Za-z0-9*?][A-Za-z0-9*?._-]{0,99}$'
@@ -105,7 +105,7 @@ jobs:
       # Pinned Claude Code CLI (no Dependabot path for a global npm install). Update: change the version here and in evals/README.md "Claude Code version in CI" together, run this workflow once, and refresh evals/baseline.json if token counts moved.
       - name: Install Claude Code
         if: steps.select.outputs.skip != 'true'
-        run: npm install -g --prefer-offline @anthropic-ai/claude-code@2.1.317
+        run: npm install -g --prefer-offline @anthropic-ai/claude-code@2.1.355
 
       - name: Save npm cache
         if: steps.select.outputs.skip != 'true' && steps.npmcache.outputs.cache-hit != 'true'
@@ -148,12 +148,12 @@ jobs:
             PER=$(node -e 'const n=process.env.SELECTED.split(",").filter(Boolean).length;const m=Number(process.env.MAX_COST);const p=n>0?m/n:m;console.log((p<0.01?m:p).toFixed(2))')
             rc=0
             for c in $(printf '%s' "$SELECTED" | tr ',' ' '); do
-              claude plugin eval . --case "$c" --runs "$RUNS" --ablation none --scaffold --trust-plugin --allow-tools Bash Edit Write --model "$MODEL" --judge-model claude-haiku-5-5 --max-cost-usd "$PER" --no-publish --json "evals/ci-result-$c.json" || rc=1
+              claude plugin eval . --case "$c" --runs "$RUNS" --ablation none --scaffold --trust-plugin --allow-tools Bash Edit Write --model "$MODEL" --judge-model haiku --max-cost-usd "$PER" --no-publish --json "evals/ci-result-$c.json" || rc=1
             done
             node -e 'const fs=require("fs");const p=process.env.SELECTED.split(",").filter(Boolean).map(c=>"evals/ci-result-"+c+".json").filter(f=>fs.existsSync(f)).map(f=>JSON.parse(fs.readFileSync(f,"utf8")));fs.writeFileSync("evals/ci-result.json",JSON.stringify({...p[0],cases:p.flatMap(x=>x.cases||[])}))'
             exit $rc
           else
-            claude plugin eval . --case "$CASE" --runs "$RUNS" --ablation none --scaffold --trust-plugin --allow-tools Bash Edit Write --model "$MODEL" --judge-model claude-haiku-5-5 --max-cost-usd "$MAX_COST" --no-publish --json evals/ci-result.json
+            claude plugin eval . --case "$CASE" --runs "$RUNS" --ablation none --scaffold --trust-plugin --allow-tools Bash Edit Write --model "$MODEL" --judge-model haiku --max-cost-usd "$MAX_COST" --no-publish --json evals/ci-result.json
           fi
 
       - name: Require eval result
