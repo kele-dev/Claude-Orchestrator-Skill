@@ -21,6 +21,7 @@ Every environment variable, with its default, is in [configuration.md](configura
 ## Edit guard
 
 - The main session cannot Edit/Write project files (except `docs/prd/`) beyond a small-edit budget of 2 files and 30 changed lines per user request; subagents can.
+- `docs/prd/` means the one at the top of the project or of a git repo inside it, so it also works when the session is opened in a parent folder of the repo; a `docs/prd/` elsewhere counts as project files.
 - The budget starts again at every user prompt, does not apply in team or autopilot mode, and never covers NotebookEdit.
 - Tune it with `ORCH_SMALL_FILES` and `ORCH_SMALL_LINES`; `ORCH_SMALL_EDIT=off` restores the old rule (every main-session edit is denied).
 - Turn the whole guard off with `/orchestrator:off` or env `ORCH_GUARD=off`.

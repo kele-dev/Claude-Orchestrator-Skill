@@ -6,7 +6,9 @@ Per-version release notes. The README keeps only the current version's "Baru di"
 
 ### Unreleased
 - Fixed: the delegation ledger reads STATUS from the last SubagentHandback report in the agent transcript when the last message has none, and the LEDGER row counts one result per agent (its last known status).
-- Tests: smoke tests for the handback STATUS fallback and per-agent stats in the delegation ledger.
+- Fixed: the edit guard allows PRDs in `docs/prd/` of a git repo inside the project folder, so a session opened in a parent folder of the repo (for example `D:\work` with the repo in `D:\work\app`) can save its PRD; before, only `docs/prd/` directly under the session folder was allowed. A `docs/prd/` deeper inside a repo or in a folder that is not a git repo is still denied, and the deny message says which `docs/prd/` is writable.
+- Changed: the review guard's message says to name a PRD in a repo below the session folder by its full path.
+- Tests: smoke tests for the handback STATUS fallback and per-agent stats in the delegation ledger, and for `docs/prd/` of nested repos and their worktrees in the edit guard (including Windows path forms).
 
 ### 1.17.1
 - Changed: the plugin moved into `plugin/` and the marketplace entry now uses `"source": "./plugin"`, so an install copies only the plugin (43 files, about 225 KB) instead of the whole repository (184 files, about 1.1 MB with docs, evals and dev scripts). Nothing changes for users: update as usual; the plugin's hooks and scripts are the same.
